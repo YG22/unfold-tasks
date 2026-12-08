@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { BUILTIN_CATEGORIES, eventCategory, expand } from "@/lib/planner/model";
 import type { PlannerData } from "@/lib/planner/data";
-import { cancelOccurrence, deleteEvent, endOf, formFor, saveEvent, saveOccurrence, seriesChain, type EventForm, type FormErrors, type PlannerWriter } from "@/lib/planner/editor";
+import { cancelOccurrence, deleteEvent, endOf, changeForm, formFor, saveEvent, saveOccurrence, seriesChain, type EventForm, type FormErrors, type PlannerWriter } from "@/lib/planner/editor";
 import { addDays, fromMinutes } from "@/lib/planner/time";
 import { hebrewWeekday, shortDate } from "@/lib/planner/view";
 
@@ -155,12 +155,13 @@ function SeriesForm({ data, event, tz, initialDate, onSave, onDone, onBack, onCl
   onSave: (f: EventForm) => SaveRes; onDone: () => void; onBack?: (() => void) | undefined; onClose: () => void;
 }) {
   const [f, setF] = useState<EventForm>(() => formFor(event, tz, initialDate));
-  const set = (p: Partial<EventForm>) => setF((x) => {
-    const n = { ...x, ...p };
-    if (p.startDate && x.endDate === x.startDate) n.endDate = p.startDate; // keep same-day events on the same day
-    if (p.startDate && n.repeat && x.weekdays.length <= 1) n.weekdays = [new Date(p.startDate + "T00:00:00Z").getUTCDay()];
-    return n;
-  });
+  // Weekdays the user picked (or that are already saved) are never replaced; otherwise the repeat day follows the current start date.
+  const [weekdaysChosen, setWeekdaysChosen] = useState(() => !!event?.weekdays?.length);
+  const set = (p: Partial<EventForm>) => {
+    const chosen = weekdaysChosen || !!p.weekdays;
+    if (p.weekdays) setWeekdaysChosen(true);
+    setF((x) => changeForm(x, p, chosen));
+  };
   const { errors, message, saving, submit } = useSubmit(() => onSave(f), onDone);
   const chain = event ? seriesChain(data, event.id) : [];
   const split = chain.length > 1;
@@ -183,7 +184,7 @@ function SeriesForm({ data, event, tz, initialDate, onSave, onDone, onBack, onCl
         </div>
         <DateTimeFields f={f} set={set} errors={errors} />
         <label className="flex items-center gap-2 text-sm text-foreground">
-          <input type="checkbox" checked={f.repeat} onChange={(e) => set({ repeat: e.target.checked, weekdays: f.weekdays.length ? f.weekdays : f.startDate ? [new Date(f.startDate + "T00:00:00Z").getUTCDay()] : [] })} className="h-4 w-4 accent-[var(--primary)]" />
+          <input type="checkbox" checked={f.repeat} onChange={(e) => set({ repeat: e.target.checked })} className="h-4 w-4 accent-[var(--primary)]" />
           חוזר כל שבוע
         </label>
         <Err id="repeat-err" m={errors.repeat} />

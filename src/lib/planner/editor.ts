@@ -60,6 +60,18 @@ export function formFor(e: PlannerEvent | null, tz: string, date = "", time = "0
   };
 }
 
+/**
+ * Applies a change made in the event form. A same-day event stays same-day when its start date moves.
+ * Until weekdays were chosen by the user or loaded from a saved recurring event (`weekdaysChosen`),
+ * the repeat day follows the form's current start date; chosen weekdays are never replaced.
+ */
+export function changeForm(f: EventForm, p: Partial<EventForm>, weekdaysChosen: boolean): EventForm {
+  const n = { ...f, ...p };
+  if (p.startDate && f.endDate === f.startDate) n.endDate = p.startDate;
+  if (!weekdaysChosen && !p.weekdays) n.weekdays = DATE.test(n.startDate) ? [weekday(n.startDate)] : [];
+  return n;
+}
+
 /** Same chain (the part it was split from and parts split from it), oldest first. */
 export function seriesChain(data: PlannerData, eventId: string): PlannerEvent[] {
   const ids = new Set([eventId]);

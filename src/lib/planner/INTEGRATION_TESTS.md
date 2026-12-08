@@ -31,3 +31,8 @@ Clean-up plan required before running (planner rows are soft-deleted, not remove
 
 ## Stage 9C.2 final verification
 - Signed-in event create/edit/cancel/delete/reload, account isolation, conflicts and pending-operation sync are verified only in an isolated draft backend with test accounts (draft "Planner event management – signed-in check"); never against the live database. Until that draft reports, signed-in saving from the planner screen is covered by the simulated server only.
+
+## Stage 9C.2 open findings kept for later review (not fixed)
+- After a signed-in series delete, that series' single-occurrence changes and cancellations are not themselves marked deleted; they stay hidden because their series is deleted.
+- When a save fails while the browser reports being online, the status reads "ממתין לשמירה…" instead of "אין חיבור"; nothing is lost.
+- Not yet checked signed in: moving one occurrence to another date, live updates between two devices, phone-sized screen, the live backend, real notification delivery.

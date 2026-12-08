@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { GuestPlannerStore, GUEST_KEY } from "./guest";
 import { PlannerSync } from "./sync";
 import { expand } from "./model";
-import { buildEvent, cancelOccurrence, deleteEvent, formFor, saveEvent, saveOccurrence, seriesChain } from "./editor";
+import { buildEvent, changeForm, cancelOccurrence, deleteEvent, formFor, saveEvent, saveOccurrence, seriesChain } from "./editor";
 import { uuid, memKV, fakeServer } from "./testkit";
 
 const TZ = "Asia/Jerusalem";
@@ -43,6 +43,53 @@ describe("validation", () => {
   it("recurring needs a weekday and an end date not before the start", () => {
     expect(errs(weekly({ weekdays: [] })).weekdays).toBeTruthy();
     expect(errs(weekly({ until: "2026-10-01" })).until).toBeTruthy();
+  });
+});
+
+describe("weekly repeat day preselection", () => {
+  const d = { categories: [], events: [], exceptions: [], availability: [], settings: {} };
+  it("opened on Tuesday, start moved to Sunday, then repeat enabled: Sunday is preselected", () => {
+    let f = formFor(null, TZ, "2026-11-17"); // Tuesday
+    f = changeForm(f, { startDate: "2026-11-15" }, false);
+    f = changeForm(f, { repeat: true }, false);
+    expect(f.weekdays).toEqual([0]);
+    expect(f.endDate).toBe("2026-11-15");
+    expect(buildEvent({ ...f, title: "חוג" }, d, TZ, uuid()).event.weekdays).toEqual([0]);
+  });
+  it("follows every start-date change made before and after enabling repeat, until a day is picked", () => {
+    let f = changeForm(changeForm(formFor(null, TZ, "2026-11-17"), { startDate: "2026-11-19" }, false), { startDate: "2026-11-20" }, false);
+    f = changeForm(f, { repeat: true }, false);
+    expect(f.weekdays).toEqual([5]);
+    expect(changeForm(f, { startDate: "2026-11-21" }, false).weekdays).toEqual([6]);
+  });
+  it("keeps manually selected weekdays, also when the start date changes or repeat is toggled", () => {
+    let f = changeForm(formFor(null, TZ, "2026-11-17"), { repeat: true }, false);
+    f = changeForm(f, { weekdays: [2, 4, 0] }, true);
+    f = changeForm(f, { startDate: "2026-11-15" }, true);
+    expect(f.weekdays).toEqual([2, 4, 0]);
+    f = changeForm(changeForm(f, { repeat: false }, true), { repeat: true }, true);
+    expect(f.weekdays).toEqual([2, 4, 0]);
+    expect(changeForm(changeForm(f, { weekdays: [3] }, true), { startDate: "2026-11-16" }, true).weekdays).toEqual([3]); // a single picked day too
+  });
+  it("editing a saved recurring event keeps its weekdays; a one-time event uses its current start date", () => {
+    const g = new GuestPlannerStore(memKV()), id = uuid(); saveEvent(g, weekly(), TZ, id);
+    const e = g.get().events[0], before = JSON.stringify(g.get());
+    let f = changeForm(formFor(e, TZ), { startDate: "2026-11-04" }, true);
+    f = changeForm(changeForm(f, { repeat: false }, true), { repeat: true }, true);
+    expect(f.weekdays).toEqual([0, 2]);
+    expect(JSON.stringify(g.get())).toBe(before); // nothing stored until saved
+    const once = buildEvent(form(), d, TZ, uuid()).event; // Sunday 2026-11-15
+    expect(changeForm(changeForm(formFor(once, TZ), { startDate: "2026-11-18" }, false), { repeat: true }, false).weekdays).toEqual([3]);
+  });
+  it("uses the calendar date itself around DST changes and in other time zones", () => {
+    const pick = (tz, date, time = "09:00") => changeForm(changeForm(formFor(null, tz, "2026-06-02", time), { startDate: date }, false), { repeat: true }, false).weekdays;
+    expect(pick(TZ, "2026-03-27")).toEqual([5]); // Israel spring change (Friday)
+    expect(pick(TZ, "2026-10-25", "00:30")).toEqual([0]); // Israel autumn change (Sunday), just after midnight
+    expect(pick(TZ, "2026-10-24", "23:30")).toEqual([6]);
+    expect(pick("America/New_York", "2026-03-08", "00:15")).toEqual([0]);
+    expect(pick("America/New_York", "2026-11-01", "23:45")).toEqual([0]);
+    expect(pick("Asia/Tokyo", "2026-11-16", "00:05")).toEqual([1]);
+    expect(pick(TZ, "")).toEqual([]);
   });
 });
 
