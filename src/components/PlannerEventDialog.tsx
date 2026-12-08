@@ -10,7 +10,7 @@ import { hebrewWeekday, shortDate } from "@/lib/planner/view";
 export type DialogTarget = { kind: "new"; date: string } | { kind: "occurrence"; eventId: string; originalDate: string };
 type Mode = "details" | "edit-series" | "edit-occurrence" | "confirm-delete" | "confirm-cancel";
 const DAYS = [0, 1, 2, 3, 4, 5, 6];
-const field = "w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring";
+const field = "w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring dark:[color-scheme:dark]";
 const btn = "rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50";
 
 export function EventDialog({ target, data, writer, tz, onClose }: { target: DialogTarget; data: PlannerData; writer: PlannerWriter | null; tz: string; onClose: () => void }) {
@@ -41,7 +41,7 @@ export function EventDialog({ target, data, writer, tz, onClose }: { target: Dia
       <Shell title={event.title} onClose={close} description={`${cat.name}`}>
         <dl className="space-y-1.5 text-sm">
           <Row k="מתי">יום {hebrewWeekday(date)}, {shortDate(date)} · <span dir="ltr" className="tabular-nums">{fromMinutes(start)}–{end.time}</span>{end.date !== date && " (למחרת)"}</Row>
-          {recurring && <Row k="חוזר">בימים {event.weekdays!.map((d) => hebrewWeekday(addDays("2026-11-15", d))).join(", ")}{event.until ? ` עד ${shortDate(event.until)}` : ""}{chain.length > 1 ? ` · הסדרה פוצלה ל־${chain.length} חלקים` : ""}</Row>}
+          {recurring && <Row k="חוזר">בימים {event.weekdays!.map((d) => hebrewWeekday(addDays("2026-11-15", d))).join(", ")}{event.until ? ` עד ${shortDate(event.until)}` : ""}{chain.length > 1 ? ` · הסדרה פוצלה ל־${chain.length} מקטעים` : ""}</Row>}
           {occ?.status === "moved" && <Row k="שינוי">המופע הזה הוזז ממועדו המקורי ({shortDate(target.originalDate)}).</Row>}
           {occ?.status === "invalid" && <Row k="שים לב">השעה לא קיימת ביום הזה בגלל מעבר לשעון קיץ. מוצג זמן שמור בלבד; אפשר לשנות את המופע הזה.</Row>}
         </dl>
@@ -49,7 +49,7 @@ export function EventDialog({ target, data, writer, tz, onClose }: { target: Dia
           <div className="mt-4 flex flex-wrap gap-2">
             {recurring ? (<>
               <button type="button" className={`${btn} bg-primary text-primary-foreground`} onClick={() => setMode("edit-occurrence")}>עריכת המופע הזה</button>
-              <button type="button" className={`${btn} border border-border`} onClick={() => setMode("edit-series")}>עריכת כל הסדרה</button>
+              <button type="button" className={`${btn} border border-border`} onClick={() => setMode("edit-series")}>{chain.length > 1 ? "עריכת מקטע הסדרה" : "עריכת כל הסדרה"}</button>
               <button type="button" className={`${btn} border border-border text-destructive`} onClick={() => setMode("confirm-cancel")}>ביטול המופע הזה</button>
               <button type="button" className={`${btn} border border-destructive/50 text-destructive`} onClick={() => setMode("confirm-delete")}>מחיקת כל הסדרה</button>
             </>) : (<>
@@ -68,7 +68,7 @@ export function EventDialog({ target, data, writer, tz, onClose }: { target: Dia
     const chain = seriesChain(data, event.id);
     return (
       <Shell title={recurring ? "למחוק את כל הסדרה?" : "למחוק את האירוע?"} onClose={close}
-        description={recurring ? `כל המופעים של "${event.title}" יימחקו${chain.length > 1 ? `, כולל ${chain.length} חלקי הסדרה` : ""}.` : `"${event.title}" יימחק מהלוח.`}>
+        description={recurring ? `כל המופעים של "${event.title}" יימחקו${chain.length > 1 ? `, כולל כל ${chain.length} מקטעי הסדרה` : ""}.` : `"${event.title}" יימחק מהלוח.`}>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter className="gap-2 sm:justify-start">
           <button type="button" className={`${btn} bg-destructive text-destructive-foreground`} onClick={() => { const r = deleteEvent(writer, event.id); if (r.ok) finish("נמחק"); else setError(r.message); }}>מחיקה</button>
@@ -94,7 +94,7 @@ export function EventDialog({ target, data, writer, tz, onClose }: { target: Dia
   }
   return <SeriesForm key="series" data={data} event={event} tz={tz} initialDate={target.kind === "new" ? target.date : ""}
     onBack={event ? () => setMode("details") : undefined}
-    onSave={(f) => saveEvent(writer, f, tz, event?.id ?? newId(), event ?? undefined)} onDone={() => finish(event ? "האירוע עודכן" : "האירוע נוסף")} onClose={close} />;
+    onSave={(f) => saveEvent(writer, f, tz, event?.id ?? newId(), event ?? undefined)} onDone={() => finish(!event ? "האירוע נוסף" : seriesChain(data, event.id).length > 1 ? "מקטע הסדרה עודכן" : "האירוע עודכן")} onClose={close} />;
 }
 
 /** An occurrence moved far from its original date: expand only around its new date. */
@@ -135,7 +135,7 @@ function DateTimeFields({ f, set, errors }: { f: Pick<EventForm, "startDate" | "
       <Err id={`${dk}-err`} m={errors[dk] ?? errors[tk]} />
     </fieldset>
   );
-  return <div className="grid gap-3 sm:grid-cols-2">{pair("startDate", "startTime", "התחלה")}{pair("endDate", "endTime", "סיום")}</div>;
+  return <div className="grid gap-3">{pair("startDate", "startTime", "התחלה")}{pair("endDate", "endTime", "סיום")}</div>;
 }
 
 function useSubmit(onSave: () => SaveRes, onDone: () => void) {
@@ -165,8 +165,8 @@ function SeriesForm({ data, event, tz, initialDate, onSave, onDone, onBack, onCl
   const chain = event ? seriesChain(data, event.id) : [];
   const split = chain.length > 1;
   return (
-    <Shell title={event ? (event.weekdays?.length ? "עריכת כל הסדרה" : "עריכת אירוע") : "אירוע חדש"} onClose={onClose}
-      description={split ? "הסדרה פוצלה בעבר: השינוי חל על החלק הזה של הסדרה בלבד." : event?.weekdays?.length ? "השינוי חל על כל המופעים. מופעים ששונו בנפרד שומרים על השינוי שלהם." : undefined}>
+    <Shell title={event ? (split ? "עריכת מקטע הסדרה" : event.weekdays?.length ? "עריכת כל הסדרה" : "עריכת אירוע") : "אירוע חדש"} onClose={onClose}
+      description={split ? "הסדרה פוצלה בעבר למקטעים. השינוי חל על המקטע הזה בלבד; מקטעים מקושרים, מוקדמים או מאוחרים יותר, אינם משתנים." : event?.weekdays?.length ? "השינוי חל על כל המופעים. מופעים ששונו בנפרד שומרים על השינוי שלהם." : undefined}>
       <form onSubmit={submit} noValidate className="space-y-3">
         <div>
           <label htmlFor="pe-title" className="mb-1 block text-sm font-medium text-foreground">כותרת</label>

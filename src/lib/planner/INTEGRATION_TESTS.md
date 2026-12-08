@@ -28,3 +28,6 @@ Clean-up plan required before running (planner rows are soft-deleted, not remove
 - Guest undelete is not available except through an explicit backup restore; deleted guest records stay stored on the device.
 - Signed-in whole-series delete sends one soft delete per part (newest first); if a part is refused mid-way the user is told and the remaining parts stay.
 - Signed-in event management was tested against the simulated server only, not the live backend.
+
+## Stage 9C.2 final verification
+- Signed-in event create/edit/cancel/delete/reload, account isolation, conflicts and pending-operation sync are verified only in an isolated draft backend with test accounts (draft "Planner event management – signed-in check"); never against the live database. Until that draft reports, signed-in saving from the planner screen is covered by the simulated server only.
