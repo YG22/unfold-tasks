@@ -1,0 +1,42 @@
+import { Clock, Moon } from "lucide-react";
+import type { PlannerAvailability as Availability } from "@/lib/planner/data";
+import { groupAvailability } from "@/lib/planner/availability-display";
+import { fromMinutes } from "@/lib/planner/time";
+
+const weekdays = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+
+export function PlannerAvailability({ rules }: { rules: readonly Availability[] }) {
+  const groups = groupAvailability(rules);
+  return (
+    <section aria-labelledby="planner-availability-title" dir="rtl" className="mt-5 border-t border-border pt-4">
+      <h2 id="planner-availability-title" className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
+        <Clock aria-hidden="true" className="h-4 w-4 text-primary" />הזמינות שלי
+      </h2>
+      {groups.length === 0 ? (
+        <p className="py-2 text-sm text-muted-foreground">לא הוגדרו שעות זמינות.</p>
+      ) : (
+        <dl className="grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {groups.map(({ weekday, windows }) => (
+            <div key={weekday} className="min-w-0 border-b border-border py-3">
+              <dt className="mb-2 text-sm font-medium text-foreground">יום {weekdays[weekday]}</dt>
+              <dd>
+                <ul className="space-y-2">
+                  {windows.map((window) => (
+                    <li key={window.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                      <span dir="ltr" className="shrink-0 tabular-nums text-foreground">{fromMinutes(window.startMin)}–{fromMinutes(window.endMin)}</span>
+                      {window.endsNextDay && (
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          <Moon aria-hidden="true" className="h-3 w-3 shrink-0" />למחרת, יום {weekdays[(weekday + 1) % 7]}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}

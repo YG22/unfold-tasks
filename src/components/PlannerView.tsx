@@ -6,6 +6,7 @@ import { calendarWeek, hebrewWeekday, layoutDays, shortDate, type CalendarBlock 
 import { addDays } from "@/lib/planner/time";
 import { usePlanner } from "./usePlanner";
 import { EventDialog, type DialogTarget } from "./PlannerEventDialog";
+import { PlannerAvailability } from "./PlannerAvailability";
 
 const HOUR_PX = 44;
 const hours = Array.from({ length: 24 }, (_, h) => h);
@@ -121,6 +122,7 @@ export function PlannerView({ userId, today }: { userId: string | null; today: s
               </div>
             </div>
           </div>
+          <PlannerAvailability rules={state.data.availability} />
         </>
       )}
       {target && state.status === "ready" && (
