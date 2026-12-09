@@ -1,9 +1,11 @@
 // "התכנון שלי": weekly and daily calendar with event management (create, edit, cancel one occurrence, delete).
+// Scheduled subtasks are drawn read-only from the task data the page already holds; this screen never writes tasks.
 // Writes go only through the existing planner stores (guest storage or signed-in sync) via src/lib/planner/editor.ts.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, CalendarDays, Check, ChevronLeft, ChevronRight, CloudOff, Loader2, Moon, Plus } from "lucide-react";
+import { AlertTriangle, CalendarDays, Check, ChevronLeft, ChevronRight, CloudOff, Loader2, Moon, Plus, Square, SquareCheck } from "lucide-react";
 import { calendarWeek, hebrewWeekday, layoutDays, shortDate, type CalendarBlock } from "@/lib/planner/view";
 import { addDays } from "@/lib/planner/time";
+import type { Task } from "@/lib/tasks";
 import { usePlanner } from "./usePlanner";
 import { EventDialog, type DialogTarget } from "./PlannerEventDialog";
 import { PlannerAvailability } from "./PlannerAvailability";
@@ -14,7 +16,7 @@ const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "Asi
 
 const SAVE_LABEL: Record<string, string> = { saved: "נשמר", pending: "ממתין לשמירה…", syncing: "שומר…", offline: "אין חיבור – השינויים יישמרו כשיחזור", conflict: "יש שינוי שלא נשמר", error: "שגיאה בשמירה", local: "נשמר במכשיר" };
 
-export function PlannerView({ userId, today }: { userId: string | null; today: string }) {
+export function PlannerView({ userId, today, tasks }: { userId: string | null; today: string; tasks: readonly Task[] }) {
   const p = usePlanner(userId);
   const state = p.status === "ready" && p.data ? { status: "ready" as const, data: p.data } : p.status === "error" ? { status: "error" as const, message: p.errorMessage } : { status: "loading" as const };
   const retry = p.retry;
@@ -23,8 +25,9 @@ export function PlannerView({ userId, today }: { userId: string | null; today: s
   const [anchor, setAnchor] = useState(today);
   const tz = (state.status === "ready" && state.data.settings.timezone) || browserTz();
   const dates = mode === "week" ? calendarWeek(anchor) : [anchor];
-  const layout = useMemo(() => (state.status === "ready" ? layoutDays(state.data, dates, tz) : {}), [state, dates.join(), tz]);
+  const layout = useMemo(() => (state.status === "ready" ? layoutDays(state.data, dates, tz, tasks) : {}), [state, dates.join(), tz, tasks]);
   const empty = state.status === "ready" && Object.values(layout).every((l) => !l.length);
+  const hasTasks = Object.values(layout).some((l) => l.some((b) => b.kind === "task"));
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 7 * HOUR_PX; }, [mode, state.status]);
 
@@ -93,6 +96,11 @@ export function PlannerView({ userId, today }: { userId: string | null; today: s
               <CalendarDays className="h-4 w-4 shrink-0" />{mode === "week" ? "אין אירועים בשבוע הזה." : "אין אירועים ביום הזה."}
             </p>
           )}
+          {hasTasks && (
+            <p className="mb-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />משימות מתוזמנות מוצגות עם תיבת סימון, לקריאה בלבד.
+            </p>
+          )}
           <div className="overflow-x-auto">
             <div className={mode === "week" ? "min-w-[640px]" : ""}>
               <div className="flex border-b border-border" style={{ paddingInlineStart: 40 }}>
@@ -115,7 +123,7 @@ export function PlannerView({ userId, today }: { userId: string | null; today: s
                   {dates.map((d) => (
                     <div key={d} className={`relative flex-1 border-s border-border ${d === today ? "bg-primary/5" : ""}`}>
                       {hours.map((h) => <div key={h} className="border-t border-border/60" style={{ height: HOUR_PX }} />)}
-                      {(layout[d] ?? []).map((b) => <Block key={b.key} b={b} compact={mode === "week"} onOpen={() => setTarget({ kind: "occurrence", eventId: b.eventId, originalDate: b.originalDate })} />)}
+                      {(layout[d] ?? []).map((b) => b.kind === "task" ? <TaskBlock key={b.key} b={b} compact={mode === "week"} /> : <Block key={b.key} b={b} compact={mode === "week"} onOpen={() => setTarget({ kind: "occurrence", eventId: b.eventId, originalDate: b.originalDate })} />)}
                     </div>
                   ))}
                 </div>
@@ -149,5 +157,26 @@ function Block({ b, compact, onOpen }: { b: CalendarBlock; compact: boolean; onO
       {h > 26 && <span className="block truncate tabular-nums" dir="ltr">{b.startLabel}–{b.endLabel}</span>}
       {reserved && h > 38 && <span className="block truncate">זמן שמור – שעה לא קיימת</span>}
     </button>
+  );
+}
+
+/** A scheduled subtask: read-only, outlined instead of filled, with a checkbox mark so it never looks like an event. */
+function TaskBlock({ b, compact }: { b: CalendarBlock; compact: boolean }) {
+  const h = Math.max(((b.bottom - b.top) / 60) * HOUR_PX, 14);
+  const w = 100 / b.lanes;
+  const time = b.durationIsFallback ? b.startLabel : `${b.startLabel}–${b.endLabel}`;
+  const notes = `${b.done ? " · הושלמה" : ""}${b.durationIsFallback ? " · ללא משך מוגדר, מוצגת כ־30 דקות" : ""}${b.invalidTime ? " · השעה שנקבעה לא קיימת ביום הזה (מעבר לשעון קיץ)" : ""}`;
+  const Mark = b.done ? SquareCheck : Square;
+  return (
+    <div role="img" data-kind="task" aria-label={`משימה: ${b.title}, ${time}, מתוך ${b.categoryName}${notes.replaceAll(" · ", ". ")}`}
+      title={`משימה: ${b.title} · ${time} · ${b.categoryName}${notes}`}
+      className={`absolute overflow-hidden rounded-md border border-foreground/50 bg-card px-1 py-0.5 text-start text-foreground ${b.durationIsFallback ? "border-dashed" : ""} ${b.done ? "opacity-60" : ""} ${compact ? "text-[10px] lg:text-xs" : "text-xs"}`}
+      style={{ top: (b.top / 60) * HOUR_PX, height: h, insetInlineStart: `calc(${b.lane * w}% + 1px)`, width: `calc(${w}% - 2px)` }}
+    >
+      <span className={`block truncate font-semibold ${b.done ? "line-through" : ""}`}>
+        {b.continuesFromPrev && <Moon aria-hidden="true" className="me-0.5 inline h-3 w-3" />}<Mark aria-hidden="true" className="me-0.5 inline h-3 w-3" />{b.title}
+      </span>
+      {h > 26 && <span className="block truncate tabular-nums" dir="ltr">{time}</span>}
+    </div>
   );
 }

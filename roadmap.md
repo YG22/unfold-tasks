@@ -28,3 +28,7 @@
 - [x] Delete one window after Hebrew confirmation; existing guest/cloud soft-delete preserves its ID and history
 - [x] 29 focused tests pass; type check succeeds; guest cancel/error/retry/delete/reload verified on mobile/desktop in both themes
 - [x] Duplicate/stale deletion prevention and cloud versions/conflicts/offline retries tested with simulated transport only; no live-account write test
+
+# Stage 9C.4 — Task 1: Read-only scheduled subtasks
+
+- [x] Scheduled subtasks (valid date and start time, completed included) drawn read-only in day/week calendars, distinct from events; 30-minute display fallback never saved

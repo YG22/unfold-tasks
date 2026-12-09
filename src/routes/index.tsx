@@ -639,7 +639,7 @@ function Index() {
           />
         )}
 
-        {view === "planner" && <PlannerView userId={store.user?.id ?? null} today={localTodayStr()} />}
+        {view === "planner" && <PlannerView userId={store.user?.id ?? null} today={localTodayStr()} tasks={tasks} />}
 
         {view === "lists" && (
         <>
