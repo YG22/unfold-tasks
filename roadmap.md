@@ -22,3 +22,9 @@
 - [x] Edit one existing window with pre-filled weekday/times, stable ID, validation and existing save operations
 - [x] 24 focused tests pass; type check succeeds; guest editing/reload/cancel verified on mobile/desktop in both themes
 - [x] Cloud versions, conflicts and offline/lost-response retries verified with simulated transport only; no live-account write test
+
+# Stage 9C.3 — Task 4: Delete availability window
+
+- [x] Delete one window after Hebrew confirmation; existing guest/cloud soft-delete preserves its ID and history
+- [x] 29 focused tests pass; type check succeeds; guest cancel/error/retry/delete/reload verified on mobile/desktop in both themes
+- [x] Duplicate/stale deletion prevention and cloud versions/conflicts/offline retries tested with simulated transport only; no live-account write test

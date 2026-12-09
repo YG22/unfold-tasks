@@ -87,3 +87,21 @@ export function updateAvailability(writer: Pick<PlannerWriter, "get" | "upsert">
     return { ok: false, message: "לא ניתן להשלים את השמירה במכשיר. נסו שוב עם אותם פרטים." };
   }
 }
+
+/** Soft-delete exactly the confirmed record. A missing, changed or already hidden record is never deleted again. */
+export function deleteAvailability(writer: Pick<PlannerWriter, "get" | "remove">, original: PlannerAvailability):
+  { ok: true } | { ok: false; message: string } {
+  if (!validRecord("availability", original)) return { ok: false, message: "נתוני הזמינות אינם תקינים. לא בוצעה מחיקה." };
+  try {
+    const current = writer.get().availability.find((window) => window.id === original.id);
+    if (!current) return { ok: false, message: "חלון הזמינות כבר נמחק או אינו קיים. רעננו ונסו שוב." };
+    if (!sameWindow(current, original)) return { ok: false, message: "חלון הזמינות השתנה. סגרו את האישור ופתחו אותו מחדש לפני המחיקה." };
+    const result = writer.remove("availability", original.id);
+    if (result.ok) return { ok: true };
+    if (result.reason === "conflict") return { ok: false, message: "הזמינות לא נמחקה: קיימת התנגשות גרסאות. יש לבחור איזו גרסה לשמור." };
+    if (result.reason === "missing") return { ok: false, message: "חלון הזמינות כבר נמחק או אינו קיים. רעננו ונסו שוב." };
+    return { ok: false, message: "הזמינות לא נמחקה. ייתכן שהיא השתנתה במכשיר אחר או שקיימת התנגשות גרסאות. רעננו ונסו שוב." };
+  } catch {
+    return { ok: false, message: "לא ניתן להשלים את המחיקה במכשיר. נסו שוב; שאר חלונות הזמינות לא השתנו." };
+  }
+}
