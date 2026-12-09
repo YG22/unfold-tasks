@@ -1,17 +1,25 @@
-import { Clock, Moon } from "lucide-react";
+import { useState } from "react";
+import { Clock, Moon, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PlannerAvailabilityDialog } from "./PlannerAvailabilityDialog";
+import type { PlannerWriter } from "@/lib/planner/editor";
 import type { PlannerAvailability as Availability } from "@/lib/planner/data";
 import { groupAvailability } from "@/lib/planner/availability-display";
 import { fromMinutes } from "@/lib/planner/time";
 
 const weekdays = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 
-export function PlannerAvailability({ rules }: { rules: readonly Availability[] }) {
+export function PlannerAvailability({ rules, writer }: { rules: readonly Availability[]; writer: PlannerWriter | null }) {
   const groups = groupAvailability(rules);
+  const [adding, setAdding] = useState(false);
   return (
     <section aria-labelledby="planner-availability-title" dir="rtl" className="mt-5 border-t border-border pt-4">
-      <h2 id="planner-availability-title" className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <h2 id="planner-availability-title" className="flex items-center gap-2 text-sm font-semibold text-foreground">
         <Clock aria-hidden="true" className="h-4 w-4 text-primary" />הזמינות שלי
       </h2>
+      <Button type="button" size="sm" disabled={!writer} onClick={() => setAdding(true)}><Plus />הוסף זמינות</Button>
+      </div>
       {groups.length === 0 ? (
         <p className="py-2 text-sm text-muted-foreground">לא הוגדרו שעות זמינות.</p>
       ) : (
@@ -37,6 +45,7 @@ export function PlannerAvailability({ rules }: { rules: readonly Availability[] 
           ))}
         </dl>
       )}
+      {adding && <PlannerAvailabilityDialog writer={writer} onClose={() => setAdding(false)} />}
     </section>
   );
 }

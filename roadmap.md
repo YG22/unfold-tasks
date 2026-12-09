@@ -10,3 +10,9 @@
 
 - [x] Read-only configured availability grouped Sunday first, including overnight windows and empty state
 - [x] Focused tests (23 passed), type check and mobile/desktop light/dark verification
+
+# Stage 9C.3 — Task 2: Add availability window
+
+- [x] Add form, weekday/time validation, overnight and midnight mapping, existing guest/cloud operations
+- [x] Focused tests (17 passed), type check and guest saving/display verification on mobile/desktop in both themes
+- [x] Existing cloud operations checked with simulated transport (offline, lost response, reload and isolation); no live-account write test

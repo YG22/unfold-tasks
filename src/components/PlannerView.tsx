@@ -122,7 +122,7 @@ export function PlannerView({ userId, today }: { userId: string | null; today: s
               </div>
             </div>
           </div>
-          <PlannerAvailability rules={state.data.availability} />
+          <PlannerAvailability key={userId ?? "guest"} rules={state.data.availability} writer={p.writer} />
         </>
       )}
       {target && state.status === "ready" && (
