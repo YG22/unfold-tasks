@@ -9,6 +9,7 @@ import type { Task } from "@/lib/tasks";
 import { usePlanner } from "./usePlanner";
 import { EventDialog, type DialogTarget } from "./PlannerEventDialog";
 import { PlannerAvailability } from "./PlannerAvailability";
+import { SubtaskDialog } from "./PlannerSubtaskDialog";
 
 const HOUR_PX = 44;
 const hours = Array.from({ length: 24 }, (_, h) => h);
@@ -21,6 +22,7 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
   const state = p.status === "ready" && p.data ? { status: "ready" as const, data: p.data } : p.status === "error" ? { status: "error" as const, message: p.errorMessage } : { status: "loading" as const };
   const retry = p.retry;
   const [target, setTarget] = useState<DialogTarget | null>(null);
+  const [subtask, setSubtask] = useState<{ taskId: string; subtaskId: string } | null>(null);
   const [mode, setMode] = useState<"week" | "day">("week");
   const [anchor, setAnchor] = useState(today);
   const tz = (state.status === "ready" && state.data.settings.timezone) || browserTz();
@@ -98,7 +100,7 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
           )}
           {hasTasks && (
             <p className="mb-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />משימות מתוזמנות מוצגות עם תיבת סימון, לקריאה בלבד.
+              <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />משימות מתוזמנות מוצגות עם תיבת סימון, לקריאה בלבד. לחיצה פותחת פרטים.
             </p>
           )}
           <div className="overflow-x-auto">
@@ -123,7 +125,7 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
                   {dates.map((d) => (
                     <div key={d} className={`relative flex-1 border-s border-border ${d === today ? "bg-primary/5" : ""}`}>
                       {hours.map((h) => <div key={h} className="border-t border-border/60" style={{ height: HOUR_PX }} />)}
-                      {(layout[d] ?? []).map((b) => b.kind === "task" ? <TaskBlock key={b.key} b={b} compact={mode === "week"} /> : <Block key={b.key} b={b} compact={mode === "week"} onOpen={() => setTarget({ kind: "occurrence", eventId: b.eventId, originalDate: b.originalDate })} />)}
+                      {(layout[d] ?? []).map((b) => b.kind === "task" ? <TaskBlock key={b.key} b={b} compact={mode === "week"} onOpen={() => { if (b.taskId && b.subtaskId) setSubtask({ taskId: b.taskId, subtaskId: b.subtaskId }); }} /> : <Block key={b.key} b={b} compact={mode === "week"} onOpen={() => setTarget({ kind: "occurrence", eventId: b.eventId, originalDate: b.originalDate })} />)}
                     </div>
                   ))}
                 </div>
@@ -133,6 +135,7 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
           <PlannerAvailability key={userId ?? "guest"} rules={state.data.availability} writer={p.writer} />
         </>
       )}
+      {subtask && <SubtaskDialog tasks={tasks} taskId={subtask.taskId} subtaskId={subtask.subtaskId} tz={tz} onClose={() => setSubtask(null)} />}
       {target && state.status === "ready" && (
         <EventDialog target={target} data={state.data} writer={p.writer} tz={tz} onClose={() => setTarget(null)} />
       )}
@@ -160,23 +163,23 @@ function Block({ b, compact, onOpen }: { b: CalendarBlock; compact: boolean; onO
   );
 }
 
-/** A scheduled subtask: read-only, outlined instead of filled, with a checkbox mark so it never looks like an event. */
-function TaskBlock({ b, compact }: { b: CalendarBlock; compact: boolean }) {
+/** A scheduled subtask: opens read-only details, outlined instead of filled, with a checkbox mark so it never looks like an event. */
+function TaskBlock({ b, compact, onOpen }: { b: CalendarBlock; compact: boolean; onOpen: () => void }) {
   const h = Math.max(((b.bottom - b.top) / 60) * HOUR_PX, 14);
   const w = 100 / b.lanes;
   const time = b.durationIsFallback ? b.startLabel : `${b.startLabel}–${b.endLabel}`;
   const notes = `${b.done ? " · הושלמה" : ""}${b.durationIsFallback ? " · ללא משך מוגדר, מוצגת כ־30 דקות" : ""}${b.invalidTime ? " · השעה שנקבעה לא קיימת ביום הזה (מעבר לשעון קיץ)" : ""}`;
   const Mark = b.done ? SquareCheck : Square;
   return (
-    <div role="img" data-kind="task" aria-label={`משימה: ${b.title}, ${time}, מתוך ${b.categoryName}${notes.replaceAll(" · ", ". ")}`}
+    <button type="button" onClick={onOpen} data-kind="task" aria-label={`משימה: ${b.title}, ${time}, מתוך ${b.categoryName}${notes.replaceAll(" · ", ". ")}. פתיחת פרטים`}
       title={`משימה: ${b.title} · ${time} · ${b.categoryName}${notes}`}
-      className={`absolute overflow-hidden rounded-md border border-foreground/50 bg-card px-1 py-0.5 text-start text-foreground ${b.durationIsFallback ? "border-dashed" : ""} ${b.done ? "opacity-60" : ""} ${compact ? "text-[10px] lg:text-xs" : "text-xs"}`}
+      className={`absolute overflow-hidden rounded-md border border-foreground/50 bg-card hover:ring-2 hover:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring px-1 py-0.5 text-start text-foreground ${b.durationIsFallback ? "border-dashed" : ""} ${b.done ? "opacity-60" : ""} ${compact ? "text-[10px] lg:text-xs" : "text-xs"}`}
       style={{ top: (b.top / 60) * HOUR_PX, height: h, insetInlineStart: `calc(${b.lane * w}% + 1px)`, width: `calc(${w}% - 2px)` }}
     >
       <span className={`block truncate font-semibold ${b.done ? "line-through" : ""}`}>
         {b.continuesFromPrev && <Moon aria-hidden="true" className="me-0.5 inline h-3 w-3" />}<Mark aria-hidden="true" className="me-0.5 inline h-3 w-3" />{b.title}
       </span>
       {h > 26 && <span className="block truncate tabular-nums" dir="ltr">{time}</span>}
-    </div>
+    </button>
   );
 }

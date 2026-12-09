@@ -32,3 +32,7 @@
 # Stage 9C.4 — Task 1: Read-only scheduled subtasks
 
 - [x] Scheduled subtasks (valid date and start time, completed included) drawn read-only in day/week calendars, distinct from events; 30-minute display fallback never saved
+
+# Stage 9C.4 — Task 2: Subtask display details
+
+- [x] Tapping a scheduled subtask opens read-only details (title, list, date, start, duration, status) with visible 30-minute-fallback and clock-change explanations

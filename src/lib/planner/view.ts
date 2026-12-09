@@ -8,6 +8,7 @@ import { addDays, dayStartUtc, MIN, splitByDay, toLocal, weekDates } from "./tim
 export type CalendarBlock = {
   /** "task" blocks are read-only scheduled subtasks; eventId is empty and categoryName holds the list title. */
   kind: "event" | "task"; done: boolean; durationIsFallback: boolean; invalidTime: boolean;
+  taskId?: string; subtaskId?: string; // task blocks only
   key: string; eventId: string; originalDate: string; recurring: boolean; title: string; color: string; categoryName: string;
   date: string; // local day this piece is drawn on
   top: number; bottom: number; // minutes from that day's local midnight (bottom may be 1440)
@@ -66,7 +67,7 @@ export function layoutDays(data: PlannerData, dates: string[], tz: string, tasks
       const scale = 1440 / Math.round((dayStartUtc(addDays(piece.date, 1), tz) - dayStartUtc(piece.date, tz)) / MIN);
       list.push({
         kind: "task", done: !!sub.done, durationIsFallback: pl.durationIsFallback, invalidTime: pl.invalidTime,
-        key: `task:${task.id}:${sub.id}@${piece.date}`, eventId: "", originalDate: sub.startAt.slice(0, 10), recurring: false, title: sub.title, color: "slate", categoryName: task.title, date: piece.date,
+        key: `task:${task.id}:${sub.id}@${piece.date}`, taskId: task.id, subtaskId: sub.id, eventId: "", originalDate: sub.startAt.slice(0, 10), recurring: false, title: sub.title, color: "slate", categoryName: task.title, date: piece.date,
         top: Math.round(minutesInto(piece.start, piece.date, tz) * scale), bottom: Math.round(minutesInto(piece.end, piece.date, tz) * scale), startLabel, endLabel,
         continuesFromPrev: piece.start > span.start, continuesToNext: piece.end < span.end, status: "normal", lane: 0, lanes: 1,
       });
@@ -94,3 +95,31 @@ export function assignLanes(blocks: CalendarBlock[]) {
 const HE_DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 export const hebrewWeekday = (date: string) => HE_DAYS[new Date(date + "T00:00:00Z").getUTCDay()]!;
 export const shortDate = (date: string) => { const [, m, d] = date.split("-"); return `${Number(d)}.${Number(m)}`; };
+
+/** Read-only facts about one scheduled subtask for its details dialog. `date`/`startTime` are where it is drawn; `stored*` are what the user saved. */
+export type SubtaskDetails = {
+  title: string; listTitle: string; done: boolean;
+  date: string; startTime: string; endDate: string; endTime: string;
+  storedDate: string; storedTime: string;
+  durationMin: number; durationIsFallback: boolean; invalidTime: boolean;
+};
+/** Null when the subtask no longer exists or has no valid start. Never mutates the tasks. */
+export function subtaskDetails(tasks: readonly Task[], taskId: string, subtaskId: string, tz: string): SubtaskDetails | null {
+  const task = tasks.find((t) => t.id === taskId), sub = task?.subtasks?.find((x) => x.id === subtaskId);
+  if (!task || !sub || !hasValidStart(sub.startAt)) return null;
+  const pl = placeSubtask(sub, tz); if (!pl.interval) return null;
+  const start = toLocal(pl.interval.start, tz), end = toLocal(pl.interval.end, tz);
+  return {
+    title: sub.title, listTitle: task.title, done: !!sub.done, date: start.date, startTime: start.time, endDate: end.date, endTime: end.time,
+    storedDate: sub.startAt.slice(0, 10), storedTime: sub.startAt.slice(11, 16), durationMin: pl.durationMin, durationIsFallback: pl.durationIsFallback, invalidTime: pl.invalidTime,
+  };
+}
+
+/** Hebrew duration text, e.g. "45 דקות", "שעה ו־30 דקות", "שעתיים". */
+export function durationLabel(min: number): string {
+  const h = Math.floor(min / 60), m = min % 60;
+  const hours = h === 0 ? "" : h === 1 ? "שעה" : h === 2 ? "שעתיים" : `${h} שעות`;
+  const mins = m === 0 ? "" : m === 1 ? "דקה" : `${m} דקות`;
+  return hours && mins ? `${hours} ו־${mins}` : hours || mins || "0 דקות";
+}
+export const longDate = (date: string) => { const [y, m, d] = date.split("-"); return `יום ${hebrewWeekday(date)}, ${Number(d)}.${Number(m)}.${y}`; };

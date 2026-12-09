@@ -1,7 +1,7 @@
 // @ts-nocheck -- run with `bun test`
 import { describe, expect, it } from "bun:test";
 import { emptyData } from "./data";
-import { hasValidStart, layoutDays } from "./view";
+import { durationLabel, hasValidStart, layoutDays, longDate, subtaskDetails } from "./view";
 
 const TZ = "Asia/Jerusalem";
 const sub = (o) => ({ id: "s1", title: "לכתוב סיכום", done: false, startAt: "2026-11-15T09:00", durationMin: 45, ...o });
@@ -58,5 +58,40 @@ describe("scheduled subtasks on the calendar (read-only)", () => {
   it("without tasks the layout is unchanged", () => {
     const data = { ...emptyData(), events: [ev] };
     expect(layoutDays(data, ["2026-11-15"], TZ)).toEqual(layoutDays(data, ["2026-11-15"], TZ, []));
+  });
+});
+
+describe("subtask details (read-only)", () => {
+  it("reports title, list, date, start, end, duration and completion", () => {
+    const tasks = [list([sub({ done: true })])]; const before = JSON.stringify(tasks);
+    expect(subtaskDetails(tasks, "t1", "s1", TZ)).toEqual({ title: "לכתוב סיכום", listTitle: "לימודים", done: true, date: "2026-11-15", startTime: "09:00", endDate: "2026-11-15", endTime: "09:45", storedDate: "2026-11-15", storedTime: "09:00", durationMin: 45, durationIsFallback: false, invalidTime: false });
+    expect(JSON.stringify(tasks)).toBe(before);
+  });
+  it("marks the 30 minutes as a display fallback when no duration is set", () => {
+    const tasks = [list([sub({ durationMin: null })])];
+    expect(subtaskDetails(tasks, "t1", "s1", TZ)).toMatchObject({ durationMin: 30, durationIsFallback: true, endTime: "09:30" });
+    expect(tasks[0].subtasks[0].durationMin).toBeNull();
+  });
+  it("keeps the stored time and reports the shown time for a nonexistent spring time", () => {
+    expect(subtaskDetails([list([sub({ startAt: "2026-03-27T02:30", durationMin: 30 })])], "t1", "s1", TZ))
+      .toMatchObject({ storedDate: "2026-03-27", storedTime: "02:30", date: "2026-03-27", startTime: "03:30", endTime: "04:00", invalidTime: true });
+  });
+  it("reports the next day for a subtask ending after midnight", () => {
+    expect(subtaskDetails([list([sub({ startAt: "2026-11-15T23:30", durationMin: 60 })])], "t1", "s1", TZ)).toMatchObject({ date: "2026-11-15", endDate: "2026-11-16", endTime: "00:30" });
+  });
+  it("returns nothing for a missing subtask, missing list or invalid start", () => {
+    const tasks = [list([sub({}), sub({ id: "bad", startAt: "2026-02-30T09:00" })])];
+    expect(subtaskDetails(tasks, "t1", "nope", TZ)).toBeNull();
+    expect(subtaskDetails(tasks, "nope", "s1", TZ)).toBeNull();
+    expect(subtaskDetails(tasks, "t1", "bad", TZ)).toBeNull();
+  });
+  it("calendar blocks carry the ids the dialog needs; event blocks do not", () => {
+    const blocks = day([list([sub({})])], "2026-11-15", { ...emptyData(), events: [ev] });
+    expect(blocks.find((b) => b.kind === "task")).toMatchObject({ taskId: "t1", subtaskId: "s1" });
+    expect(blocks.find((b) => b.kind === "event").taskId).toBeUndefined();
+  });
+  it("formats durations and dates in Hebrew", () => {
+    expect([1, 30, 60, 61, 90, 120, 150, 180, 1440].map(durationLabel)).toEqual(["דקה", "30 דקות", "שעה", "שעה ו־דקה", "שעה ו־30 דקות", "שעתיים", "שעתיים ו־30 דקות", "3 שעות", "24 שעות"]);
+    expect(longDate("2026-11-15")).toBe("יום ראשון, 15.11.2026");
   });
 });
