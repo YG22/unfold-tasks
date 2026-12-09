@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Clock, Moon, Plus } from "lucide-react";
+import { Clock, Moon, Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PlannerAvailabilityDialog } from "./PlannerAvailabilityDialog";
 import type { PlannerWriter } from "@/lib/planner/editor";
@@ -12,6 +12,7 @@ const weekdays = ["ראשון", "שני", "שלישי", "רביעי", "חמיש�
 export function PlannerAvailability({ rules, writer }: { rules: readonly Availability[]; writer: PlannerWriter | null }) {
   const groups = groupAvailability(rules);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Availability | null>(null);
   return (
     <section aria-labelledby="planner-availability-title" dir="rtl" className="mt-5 border-t border-border pt-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -37,6 +38,9 @@ export function PlannerAvailability({ rules, writer }: { rules: readonly Availab
                           <Moon aria-hidden="true" className="h-3 w-3 shrink-0" />למחרת, יום {weekdays[(weekday + 1) % 7]}
                         </span>
                       )}
+                      <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" disabled={!writer}
+                        title="עריכת זמינות" aria-label={`עריכת זמינות ביום ${weekdays[weekday]} ${fromMinutes(window.startMin)}–${fromMinutes(window.endMin)}`}
+                        onClick={() => setEditing({ ...window })}><Pencil className="h-4 w-4" /></Button>
                     </li>
                   ))}
                 </ul>
@@ -46,6 +50,7 @@ export function PlannerAvailability({ rules, writer }: { rules: readonly Availab
         </dl>
       )}
       {adding && <PlannerAvailabilityDialog writer={writer} onClose={() => setAdding(false)} />}
+      {editing && <PlannerAvailabilityDialog key={editing.id} writer={writer} original={editing} onClose={() => setEditing(null)} />}
     </section>
   );
 }

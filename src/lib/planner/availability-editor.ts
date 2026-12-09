@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { validRecord, type PlannerAvailability } from "./data";
 import type { PlannerWriter } from "./editor";
-import { toMinutes } from "./time";
+import { fromMinutes, toMinutes } from "./time";
 
 export type AvailabilityForm = { weekdays: number[]; startTime: string; endTime: string };
 export type AvailabilityErrors = Partial<Record<keyof AvailabilityForm, string>>;
@@ -53,5 +53,37 @@ export function saveAvailability(writer: Pick<PlannerWriter, "get" | "upsert">, 
     return { ok: true };
   } catch {
     return { ok: false, message: "לא ניתן להשלים את השמירה במכשיר. חלק מהימים עשויים כבר להופיע; נסו שוב עם אותם פרטים." };
+  }
+}
+
+/** Each weekday is an independent stored window: edits never expand it into multiple records. */
+export function availabilityFormFor(record: PlannerAvailability): AvailabilityForm {
+  return { weekdays: [record.weekday], startTime: fromMinutes(record.startMin), endTime: record.endMin === 1440 ? "00:00" : fromMinutes(record.endMin) };
+}
+
+export function buildAvailabilityEdit(input: AvailabilityForm, original: PlannerAvailability) {
+  if (input.weekdays.length > 1) return { ok: false as const, errors: { weekdays: "בעריכת חלון זמינות יש לבחור יום אחד בלבד." } };
+  return buildAvailability(input, () => original.id);
+}
+
+const sameWindow = (a: PlannerAvailability, b: PlannerAvailability) =>
+  a.id === b.id && a.weekday === b.weekday && a.startMin === b.startMin && a.endMin === b.endMin && a.endsNextDay === b.endsNextDay;
+
+export function updateAvailability(writer: Pick<PlannerWriter, "get" | "upsert">, original: PlannerAvailability, record: PlannerAvailability):
+  { ok: true } | { ok: false; message: string } {
+  if (original.id !== record.id || !validRecord("availability", record)) return { ok: false, message: "נתוני הזמינות אינם תקינים. לא נשמרו שינויים." };
+  try {
+    const current = writer.get().availability.find((window) => window.id === original.id);
+    if (!current || (!sameWindow(current, original) && !sameWindow(current, record))) {
+      return { ok: false, message: "חלון הזמינות השתנה או אינו קיים עוד. סגרו ופתחו מחדש את העריכה לפני השמירה." };
+    }
+    // Delegate even identical retries so the store's unresolved-conflict guard is preserved.
+    const result = writer.upsert("availability", record);
+    if (!result.ok) return { ok: false, message: result.reason === "conflict"
+      ? "הזמינות לא נשמרה: קיימת התנגשות גרסאות. יש לבחור איזו גרסה לשמור."
+      : "לא ניתן לשמור את הזמינות כרגע. נסו שוב." };
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "לא ניתן להשלים את השמירה במכשיר. נסו שוב עם אותם פרטים." };
   }
 }

@@ -16,3 +16,9 @@
 - [x] Add form, weekday/time validation, overnight and midnight mapping, existing guest/cloud operations
 - [x] Focused tests (17 passed), type check and guest saving/display verification on mobile/desktop in both themes
 - [x] Existing cloud operations checked with simulated transport (offline, lost response, reload and isolation); no live-account write test
+
+# Stage 9C.3 — Task 3: Edit availability window
+
+- [x] Edit one existing window with pre-filled weekday/times, stable ID, validation and existing save operations
+- [x] 24 focused tests pass; type check succeeds; guest editing/reload/cancel verified on mobile/desktop in both themes
+- [x] Cloud versions, conflicts and offline/lost-response retries verified with simulated transport only; no live-account write test
