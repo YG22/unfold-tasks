@@ -1,22 +1,48 @@
-// Read-only scheduling suggestions for one unscheduled subtask. Shows what src/lib/planner/suggestions.ts calculates; never writes tasks or planner data.
+// Scheduling suggestions for one unscheduled subtask, as src/lib/planner/suggestions.ts calculates them. Nothing is saved
+// unless the user presses "שבץ משימה" on one slot and confirms; the save itself is `onAccept` (src/lib/planner/accept.ts).
 import { useMemo, useState } from "react";
-import { AlertTriangle, Info, Lightbulb, Moon } from "lucide-react";
+import { AlertTriangle, CalendarCheck, Info, Lightbulb, Moon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { AcceptOutcome } from "@/lib/planner/accept";
+import { AcceptDialog, type AcceptTarget } from "./PlannerAcceptDialog";
 import type { PlannerData } from "@/lib/planner/data";
-import { checkAcceptance, proposalFrom, type AcceptanceZones } from "@/lib/planner/acceptance";
+import { checkAcceptance, proposalFrom, type AcceptanceZones, type SlotProposal } from "@/lib/planner/acceptance";
 import { isZoneBlock } from "@/lib/planner/reminder-zone";
 import { suggestForSubtask, unscheduledSubtasks, SUGGESTION_DEFAULT_COUNT } from "@/lib/planner/suggestions";
 import { longDate } from "@/lib/planner/view";
 import type { Task } from "@/lib/tasks";
 
 /** `zones` come from acceptanceZones(); `zonesPending` hides the time-zone note while the reminder settings are still loading. */
-export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending }: { data: PlannerData; tasks: readonly Task[]; tz: string; zones: AcceptanceZones; zonesPending: boolean }) {
+export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending, onAccept }: {
+  data: PlannerData; tasks: readonly Task[]; tz: string; zones: AcceptanceZones; zonesPending: boolean;
+  /** Re-checks and saves one confirmed slot; null hides the action. */
+  onAccept: null | ((p: SlotProposal) => Promise<AcceptOutcome>);
+}) {
+  const [refresh, setRefresh] = useState(0);
+  const [pending, setPending] = useState<{ proposal: SlotProposal; target: AcceptTarget } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const closeDialog = () => { if (saving) return; setPending(null); setError(null); setRefresh((n) => n + 1); };
+  const confirm = async () => {
+    if (!pending || !onAccept || saving) return;
+    setSaving(true);
+    let r: AcceptOutcome | null = null;
+    try { r = await onAccept(pending.proposal); } catch { r = null; }
+    setSaving(false);
+    if (r?.ok) {
+      const t = pending.target;
+      setDone(`המשימה "${t.title}" שובצה ל${longDate(t.date)} בשעה ${t.time}.`);
+      setPending(null); setError(null); setRefresh((n) => n + 1);
+    } else setError(r ? r.message : "השמירה נכשלה.");
+  };
   const choices = useMemo(() => unscheduledSubtasks(tasks), [tasks]);
   const [picked, setPicked] = useState("");
   const choice = choices.find((c) => `${c.taskId}|${c.subtaskId}` === picked) ?? null;
   // Recalculated from the current data whenever the choice, tasks or planner data change; "now" is read at that moment.
   const result = useMemo(
     () => (choice ? suggestForSubtask(data, tasks, choice.taskId, choice.subtaskId, { now: Date.now(), tz, max: SUGGESTION_DEFAULT_COUNT }) : null),
-    [choice?.taskId, choice?.subtaskId, data, tasks, tz],
+    [choice?.taskId, choice?.subtaskId, data, tasks, tz, refresh],
   );
   const stored = result?.storedDate ?? null;
   // Read-only: runs the acceptance check on the shown slots only to explain a time-zone problem early. Nothing is accepted or saved.
@@ -33,15 +59,20 @@ export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending }: { d
         <Lightbulb aria-hidden="true" className="h-4 w-4 text-primary" />הצעות לתזמון
       </h2>
       <p className="mb-3 flex items-start gap-1.5 text-xs text-muted-foreground">
-        <Info aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />ההצעות הן להמחשה בלבד: הזמן אינו נשמר ואינו שמור עבור המשימה, והמשימה לא משתנה.
+        <Info aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />ההצעות אינן שמורות עבור המשימה. דבר לא נשמר עד שבוחרים "שבץ משימה" ומאשרים.
       </p>
+      {done && (
+        <p role="status" data-accepted="true" className="mb-3 flex items-start gap-2 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm text-foreground">
+          <CalendarCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{done}
+        </p>
+      )}
       {choices.length === 0 ? (
         <p className="py-2 text-sm text-muted-foreground">אין משימות פתוחות שעדיין לא תוזמנו.</p>
       ) : (
         <div className="grid gap-3 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:items-start">
           <div className="min-w-0">
             <label htmlFor="planner-suggestions-task" className="mb-1 block text-xs font-medium text-foreground">משימה לא מתוזמנת</label>
-            <select id="planner-suggestions-task" value={choice ? picked : ""} onChange={(e) => setPicked(e.target.value)}
+            <select id="planner-suggestions-task" value={choice ? picked : ""} onChange={(e) => { setPicked(e.target.value); setDone(null); }}
               className="h-10 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <option value="">בחרו משימה…</option>
               {choices.map((c) => <option key={`${c.taskId}|${c.subtaskId}`} value={`${c.taskId}|${c.subtaskId}`}>{c.title} · {c.listTitle}</option>)}
@@ -79,6 +110,13 @@ export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending }: { d
                         </div>
                       )}
                       {stored && s.onStoredDate && <div className="mt-1 text-xs text-muted-foreground">בתאריך השמור במשימה</div>}
+                      {onAccept && choice && (
+                        <Button type="button" size="sm" variant="outline" className="mt-2 h-9 w-full" disabled={saving}
+                          aria-label={`שבץ משימה: ${longDate(s.date)} ${s.time}`}
+                          onClick={() => { setDone(null); setError(null); setPending({ proposal: proposalFrom(result, s), target: { title: choice.title, listTitle: choice.listTitle, date: s.date, time: s.time, endTime: s.endTime, crossesMidnight: s.crossesMidnight, durationMin: result.durationMin, storedDate: stored } }); }}>
+                          שבץ משימה
+                        </Button>
+                      )}
                     </li>
                   );
                 })}
@@ -87,6 +125,7 @@ export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending }: { d
           </div>
         </div>
       )}
+      {pending && <AcceptDialog target={pending.target} saving={saving} error={error} onConfirm={() => void confirm()} onClose={closeDialog} />}
     </section>
   );
 }

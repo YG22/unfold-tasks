@@ -1,10 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { BackupPanel } from "@/components/BackupPanel";
 import { AccountPanel } from "@/components/AccountPanel";
-import { PlannerView } from "@/components/PlannerView";
-import { useTaskStore } from "@/hooks/useTaskStore";
-import { normalizeIds } from "@/lib/cloud";
+import { PlannerView, type TaskActions } from "@/components/PlannerView";
+import { fetchCloud, useTaskStore } from "@/hooks/useTaskStore";
+import { fromRows, normalizeIds } from "@/lib/cloud";
 import {
   CalendarClock,
   CalendarDays,
@@ -411,6 +412,20 @@ function Index() {
   );
 
 
+  // For the planner's confirmed "שבץ משימה": the same setTasks every other edit uses, applied at once so the result can be checked.
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+  const cloudTasks = store.cloud;
+  const taskActions = useMemo<TaskActions>(() => ({
+    current: () => tasksRef.current,
+    remote: cloudTasks ? async () => fromRows(await fetchCloud()).tasks : null,
+    update: (fn) => {
+      let next: Task[] | null = null;
+      flushSync(() => setTasks((prev) => (next = fn(prev))));
+      return next ?? tasksRef.current;
+    },
+  }), [cloudTasks, setTasks]);
+
   const update = (id: string, fn: (t: Task) => Task) =>
     setTasks((prev) => prev.map((t) => (t.id === id ? fn(t) : t)));
 
@@ -639,7 +654,7 @@ function Index() {
           />
         )}
 
-        {view === "planner" && <PlannerView userId={store.user?.id ?? null} today={localTodayStr()} tasks={tasks} />}
+        {view === "planner" && <PlannerView userId={store.user?.id ?? null} today={localTodayStr()} tasks={tasks} taskActions={taskActions} />}
 
         {view === "lists" && (
         <>

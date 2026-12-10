@@ -52,3 +52,7 @@
 # Stage 9C.5 — Task 5: Reminder time zone for the acceptance check
 
 - [x] Acceptance check receives the effective reminder zone from the existing notification settings (read-only); missing, invalid or unavailable zones block with Hebrew reasons; focused tests; no accept action, no settings or reminder changes
+
+# Stage 9C.5 — Task 6: Explicit scheduling acceptance
+
+- [x] "שבץ משימה" on each suggested slot with a confirmation dialog; fresh re-read and re-check before one save of that subtask's startAt through the existing task update; Hebrew block reasons, duplicate-submission guard, success/failure feedback; focused tests

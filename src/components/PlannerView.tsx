@@ -1,8 +1,11 @@
 // "התכנון שלי": weekly and daily calendar with event management (create, edit, cancel one occurrence, delete).
-// Scheduled subtasks are drawn read-only from the task data the page already holds; this screen never writes tasks.
+// Scheduled subtasks are drawn read-only from the task data the page already holds. The only task write is an explicitly
+// confirmed "שבץ משימה", which sets one subtask's start through the page's own task-update function (taskActions).
 // Writes go only through the existing planner stores (guest storage or signed-in sync) via src/lib/planner/editor.ts.
 import { acceptanceZones } from "@/lib/planner/reminder-zone";
-import { useReminderSettings } from "./useReminderZone";
+import { fetchReminderSettings, useReminderSettings } from "./useReminderZone";
+import { createAcceptor, type AcceptOutcome } from "@/lib/planner/accept";
+import type { SlotProposal } from "@/lib/planner/acceptance";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarDays, Check, ChevronLeft, ChevronRight, CloudOff, Loader2, Moon, Plus, Square, SquareCheck } from "lucide-react";
 import { calendarWeek, hebrewWeekday, layoutDays, shortDate, type CalendarBlock } from "@/lib/planner/view";
@@ -22,7 +25,10 @@ const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "Asi
 
 const SAVE_LABEL: Record<string, string> = { saved: "נשמר", pending: "ממתין לשמירה…", syncing: "שומר…", offline: "אין חיבור – השינויים יישמרו כשיחזור", conflict: "יש שינוי שלא נשמר", error: "שגיאה בשמירה", local: "נשמר במכשיר" };
 
-export function PlannerView({ userId, today, tasks }: { userId: string | null; today: string; tasks: readonly Task[] }) {
+/** The page's own task list access: the current list, a fresh server copy when tasks sync to the account, and its existing update function. */
+export type TaskActions = { current(): readonly Task[]; remote: null | (() => Promise<readonly Task[]>); update(fn: (prev: Task[]) => Task[]): readonly Task[] };
+
+export function PlannerView({ userId, today, tasks, taskActions }: { userId: string | null; today: string; tasks: readonly Task[]; taskActions?: TaskActions }) {
   const p = usePlanner(userId);
   const state = p.status === "ready" && p.data ? { status: "ready" as const, data: p.data } : p.status === "error" ? { status: "error" as const, message: p.errorMessage } : { status: "loading" as const };
   const retry = p.retry;
@@ -33,6 +39,13 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
   const tz = (state.status === "ready" && state.data.settings.timezone) || browserTz();
   const reminderSettings = useReminderSettings(userId);
   const zones = acceptanceZones(tz, deviceTz(), reminderSettings);
+  const acceptor = useMemo(() => createAcceptor(), []);
+  // Runs only after the user confirms one slot: everything is read again and re-checked before the single save.
+  const accept = taskActions ? (proposal: SlotProposal): Promise<AcceptOutcome> => acceptor(proposal, {
+    now: () => Date.now(), currentTasks: taskActions.current, remoteTasks: taskActions.remote, update: taskActions.update,
+    plannerData: p.refresh,
+    zones: async (d) => acceptanceZones(d.settings.timezone || browserTz(), deviceTz(), await fetchReminderSettings(userId)),
+  }) : null;
   const dates = mode === "week" ? calendarWeek(anchor) : [anchor];
   const layout = useMemo(() => (state.status === "ready" ? layoutDays(state.data, dates, tz, tasks) : {}), [state, dates.join(), tz, tasks]);
   const empty = state.status === "ready" && Object.values(layout).every((l) => !l.length);
@@ -139,7 +152,7 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
               </div>
             </div>
           </div>
-          <PlannerSuggestions key={`s-${userId ?? "guest"}`} data={state.data} tasks={tasks} tz={tz} zones={zones} zonesPending={reminderSettings.status === "loading"} />
+          <PlannerSuggestions key={`s-${userId ?? "guest"}`} data={state.data} tasks={tasks} tz={tz} zones={zones} zonesPending={reminderSettings.status === "loading"} onAccept={accept} />
           <PlannerAvailability key={userId ?? "guest"} rules={state.data.availability} writer={p.writer} />
         </>
       )}

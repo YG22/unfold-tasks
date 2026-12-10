@@ -13,6 +13,8 @@ export type PlannerState = {
   save: "saved" | "pending" | "syncing" | "offline" | "conflict" | "error" | "local";
   readOnlyReason: string | null; conflicts: Conflict[]; rejected: number; errorMessage: string;
   resolve(key: string, choice: "mine" | "server"): void; retry(): void;
+  /** Reads the planner data again (device storage when signed out, the account when signed in); null when it cannot be read reliably now. Writes nothing. */
+  refresh(): Promise<PlannerData | null>;
 };
 
 type Src = { kind: "guest"; s: GuestPlannerStore } | { kind: "cloud"; s: PlannerSync } | { kind: "error" };
@@ -38,12 +40,15 @@ export function usePlanner(userId: string | null): PlannerState {
     () => (store ? versionOf(store) : 0), () => 0,
   );
   void tick;
-  const base = { resolve: () => {}, retry: () => setNonce((n) => n + 1), conflicts: [], rejected: 0, errorMessage: "" };
+  const base = { resolve: () => {}, retry: () => setNonce((n) => n + 1), conflicts: [], rejected: 0, errorMessage: "", refresh: async (): Promise<PlannerData | null> => null };
   if (!src) return { ...base, status: "loading", data: null, writer: null, save: "local", readOnlyReason: null };
   if (src.kind === "error") return { ...base, status: "error", data: null, writer: null, save: "error", readOnlyReason: null, errorMessage: "לא ניתן לקרוא את התכנון מהמכשיר." };
   if (src.kind === "guest") {
     const unreadable = src.s.loadInfo.unreadable;
-    return { ...base, status: "ready", data: src.s.get(), writer: unreadable ? null : src.s, save: "local",
+    const refresh = async () => {
+      try { const fresh = new GuestPlannerStore(window.localStorage); return fresh.loadInfo.unreadable ? null : fresh.get(); } catch { return null; }
+    };
+    return { ...base, refresh, status: "ready", data: src.s.get(), writer: unreadable ? null : src.s, save: "local",
       readOnlyReason: unreadable ? "חלק מנתוני התכנון במכשיר לא ניתנים לקריאה. הם נשמרו ולא נמחקו, ולכן העריכה מושבתת כרגע." : null };
   }
   const s = src.s, st = s.status();
@@ -53,6 +58,11 @@ export function usePlanner(userId: string | null): PlannerState {
     readOnlyReason: s.recoveryRequired() ? "שינויים שמורים במכשיר לא ניתנים לקריאה. הם נשמרו בצד, והעריכה מושבתת עד שתוחלט מה לעשות בהם." : null,
     conflicts: s.getConflicts(), rejected: s.getRejected().length, errorMessage: s.error(),
     resolve: (k, c) => s.resolveConflict(k, c),
+    refresh: async () => {
+      if (s.recoveryRequired() || !navigator.onLine) return null;
+      await s.refresh();
+      return s.recoveryRequired() || s.status() === "loading" || s.status() === "offline" ? null : s.get();
+    },
   };
 }
 

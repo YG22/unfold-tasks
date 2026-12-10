@@ -3,6 +3,12 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { readReminderSettings, type ReminderSettingsRead } from "@/lib/planner/reminder-zone";
 
+/** One fresh read of the user's notification settings (SELECT only); signed out there are none. */
+export const fetchReminderSettings = (userId: string | null): Promise<ReminderSettingsRead> =>
+  userId
+    ? readReminderSettings(() => supabase.from("notification_settings").select("enabled,timezone").eq("user_id", userId).maybeSingle())
+    : Promise.resolve({ status: "guest" });
+
 export function useReminderSettings(userId: string | null): ReminderSettingsRead {
   const [read, setRead] = useState<ReminderSettingsRead>(userId ? { status: "loading" } : { status: "guest" });
   useEffect(() => {
