@@ -54,3 +54,45 @@ export async function switchZone(db: SettingsDb, req: { from: string | null; to:
   if (n === null) return { ok: false, reason: "failed" };
   return n > 0 ? { ok: true, timezone: req.to } : { ok: false, reason: "changed-elsewhere" };
 }
+
+export const DEFAULT_OPTIONS: ReminderOptions = { enabled: false, remind_before: true, remind_at_start: true };
+
+/** What the screen knows about the saved settings. Only "ready" was confirmed by a successful read; `row: null` means the account has none yet. */
+export type SettingsLoad = { status: "loading" } | { status: "failed" } | { status: "ready"; row: NotificationSettings | null };
+
+/** Read only. A failed read is "failed", never "no settings". */
+export async function readSettings(db: SettingsDb): Promise<SettingsLoad> {
+  try {
+    const r = await db.read();
+    return r.ok ? { status: "ready", row: r.row } : { status: "failed" };
+  } catch {
+    return { status: "failed" };
+  }
+}
+
+export const canEditSettings = (load: SettingsLoad): boolean => load.status === "ready";
+
+/** The switch values to show: the confirmed ones, plus a change that is being saved right now. Defaults are display-only. */
+export function shownOptions(load: SettingsLoad, pending: Partial<ReminderOptions> | null = null): ReminderOptions {
+  const base = load.status === "ready" && load.row ? load.row : DEFAULT_OPTIONS;
+  return { enabled: base.enabled, remind_before: base.remind_before, remind_at_start: base.remind_at_start, ...(canEditSettings(load) ? pending : null) };
+}
+
+export type SwitchSave = { ok: true; load: SettingsLoad } | { ok: false; reason: "not-loaded" | "failed"; load: SettingsLoad };
+
+/**
+ * Saves one changed switch on top of the confirmed settings. Refuses, without any request, unless the settings were loaded.
+ * After a failed save the returned state is the saved one: re-read when possible, otherwise the last confirmed.
+ */
+export async function saveSwitch(db: SettingsDb, load: SettingsLoad, patch: Partial<ReminderOptions>, device: string | null): Promise<SwitchSave> {
+  if (load.status !== "ready") return { ok: false, reason: "not-loaded", load };
+  let r: Awaited<ReturnType<typeof saveOptions>>;
+  try {
+    r = await saveOptions(db, { ...shownOptions(load), ...patch }, device);
+  } catch {
+    r = { ok: false };
+  }
+  if (r.ok) return { ok: true, load: { status: "ready", row: r.settings } };
+  const fresh = await readSettings(db);
+  return { ok: false, reason: "failed", load: fresh.status === "ready" ? fresh : load };
+}

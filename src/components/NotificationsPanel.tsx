@@ -1,17 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellOff, Send, SendHorizontal } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { getVapidPublicKey, removeSubscription, saveSubscription, sendTestPush, sendTestPushAll, simulateReminder } from "@/lib/push.functions";
 import { unb64u } from "@/lib/webpush";
-import { loadSettings, saveOptions, switchZone, zoneNotice, type NotificationSettings, type SettingsDb } from "@/lib/notification-zone";
+import { canEditSettings, readSettings, saveSwitch, shownOptions, switchZone, zoneNotice, type ReminderOptions, type SettingsDb, type SettingsLoad } from "@/lib/notification-zone";
 
 const btn =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50";
 const btn2 =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-secondary px-4 py-2 text-sm font-medium text-foreground transition hover:bg-accent disabled:opacity-50";
 
-type Settings = NotificationSettings;
 type Env = "ok" | "unsupported" | "iframe";
 const SW = "/push-sw.js";
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || null;
@@ -53,8 +52,11 @@ export function NotificationsPanel({ userId }: { userId: string }) {
   const [perm, setPerm] = useState<NotificationPermission>("default");
   const [sub, setSub] = useState<PushSubscription | null>(null);
   const [checked, setChecked] = useState(false);
-  const [s, setS] = useState<Settings>({ enabled: false, remind_before: true, remind_at_start: true, timezone: null });
-  const [row, setRow] = useState<Settings | null>(null);
+  // Settings confirmed by a successful read or save. Nothing can be saved until they are "ready".
+  const [load, setLoad] = useState<SettingsLoad>({ status: "loading" });
+  const [pending, setPending] = useState<Partial<ReminderOptions> | null>(null);
+  const saving = useRef(false);
+  const gen = useRef(0);
   const [askZone, setAskZone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -65,23 +67,44 @@ export function NotificationsPanel({ userId }: { userId: string }) {
   const testAll = useServerFn(sendTestPushAll);
   const sim = useServerFn(simulateReminder);
 
+  // Read only. A failed read leaves the controls disabled and offers a retry.
+  const reload = useCallback(async () => {
+    const g = ++gen.current;
+    setLoad({ status: "loading" });
+    const next = await readSettings(settingsDb(userId));
+    if (g === gen.current) setLoad(next);
+  }, [userId]);
+
   useEffect(() => {
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) { setEnv("unsupported"); }
     else if (window.top !== window.self) setEnv("iframe");
     if ("Notification" in window) setPerm(Notification.permission);
     if ("serviceWorker" in navigator) currentSub().then(setSub).catch(() => {}).finally(() => setChecked(true));
     // Read only: opening the app or signing in never changes the saved time zone.
-    let stale = false;
-    setRow(null); setAskZone(false);
-    void loadSettings(settingsDb(userId)).then((data) => { if (!stale && data) { setS(data); setRow(data); } });
-    return () => { stale = true; };
-  }, [userId]);
+    setAskZone(false); setPending(null); saving.current = false;
+    void reload();
+    return () => { gen.current++; };
+  }, [userId, reload]);
 
-  const persist = async (next: Settings) => {
-    setS(next);
-    const r = await saveOptions(settingsDb(userId), next, tz());
-    if (r.ok) { setS(r.settings); setRow(r.settings); }
-    else setMsg({ ok: false, text: "שמירת ההגדרות נכשלה. בדקו את החיבור ונסו שוב." });
+  const ready = canEditSettings(load);
+  const row = load.status === "ready" ? load.row : null;
+  const s = shownOptions(load, pending);
+
+  /** Saves one switch. On failure the switch goes back to the saved state and the error is shown; pressing again retries. */
+  const persist = async (patch: Partial<ReminderOptions>): Promise<boolean> => {
+    if (saving.current || !ready) return false;
+    saving.current = true;
+    const g = gen.current;
+    setPending(patch); setMsg(null);
+    try {
+      const r = await saveSwitch(settingsDb(userId), load, patch, tz());
+      if (g !== gen.current) return false;
+      setLoad(r.load);
+      if (!r.ok) setMsg({ ok: false, text: "שמירת ההגדרה נכשלה, והיא הוחזרה למצב השמור. בדקו את החיבור ונסו שוב." });
+      return r.ok;
+    } finally {
+      if (g === gen.current) { saving.current = false; setPending(null); }
+    }
   };
 
   const device = tz();
@@ -92,12 +115,11 @@ export function NotificationsPanel({ userId }: { userId: string }) {
     try {
       const r = await switchZone(settingsDb(userId), { from: row.timezone, to: device, confirmed: true });
       if (r.ok) {
-        const next = { ...row, timezone: r.timezone };
-        setRow(next); setS((p) => ({ ...p, timezone: r.timezone }));
+        setLoad({ status: "ready", row: { ...row, timezone: r.timezone } });
         setMsg({ ok: true, text: "אזור הזמן של התזכורות עודכן." });
       } else if (r.reason === "changed-elsewhere") {
-        const fresh = await loadSettings(settingsDb(userId));
-        if (fresh) { setRow(fresh); setS(fresh); }
+        const fresh = await readSettings(settingsDb(userId));
+        if (fresh.status === "ready") setLoad(fresh);
         setMsg({ ok: false, text: "אזור הזמן השמור השתנה בינתיים במכשיר אחר. בדקו אותו ונסו שוב." });
       } else setMsg({ ok: false, text: "עדכון אזור הזמן נכשל. בדקו את החיבור ונסו שוב." });
     } finally { setBusy(false); setAskZone(false); }
@@ -127,8 +149,7 @@ export function NotificationsPanel({ userId }: { userId: string }) {
       setPerm(r);
       if (r !== "granted") { setMsg({ ok: false, text: r === "denied" ? (PERM['denied'] ?? '') : "לא ניתנה הרשאה. אפשר לנסות שוב." }); return; }
       await register();
-      await persist({ ...s, enabled: true });
-      setMsg({ ok: true, text: "ההתראות הופעלו במכשיר הזה." });
+      if (await persist({ enabled: true })) setMsg({ ok: true, text: "ההתראות הופעלו במכשיר הזה." });
     } catch (e) {
       console.error(e);
       setMsg({ ok: false, text: "לא ניתן היה להפעיל התראות במכשיר הזה. נסו שוב, או בדקו שהדפדפן מעודכן." });
@@ -141,8 +162,7 @@ export function NotificationsPanel({ userId }: { userId: string }) {
       const p = await currentSub();
       if (p) { await remove({ data: { endpoint: p.endpoint } }); await p.unsubscribe(); }
       setSub(null);
-      await persist({ ...s, enabled: false });
-      setMsg({ ok: true, text: "ההתראות כובו במכשיר הזה." });
+      if (await persist({ enabled: false })) setMsg({ ok: true, text: "ההתראות כובו במכשיר הזה." });
     } catch { setMsg({ ok: false, text: "הכיבוי נכשל. נסו שוב." }); }
     finally { setBusy(false); }
   };
@@ -198,6 +218,13 @@ export function NotificationsPanel({ userId }: { userId: string }) {
   return (
     <div className="mt-3 space-y-2 rounded-xl border border-border p-3 text-sm">
       <p className="font-medium text-foreground">התראות</p>
+      {load.status === "loading" && <p role="status" data-settings-load="loading" className="text-xs text-muted-foreground">טוען את הגדרות ההתראות…</p>}
+      {load.status === "failed" && (
+        <div role="alert" data-settings-load="failed" className="space-y-2 rounded-lg bg-secondary p-2 text-xs text-destructive">
+          <p>טעינת הגדרות ההתראות נכשלה, ולכן אי אפשר לשנות אותן כרגע. בדקו את החיבור ונסו שוב.</p>
+          <button type="button" className={btn2} onClick={() => void reload()}>ניסיון חוזר</button>
+        </div>
+      )}
       {notice !== "none" && row && device && (
         <div role="status" data-zone-notice={notice} className="space-y-2 rounded-lg bg-secondary p-2 text-xs text-foreground">
           {notice === "unset" ? (
@@ -230,22 +257,22 @@ export function NotificationsPanel({ userId }: { userId: string }) {
           <p className="text-xs text-muted-foreground">
             הרשאה: {PERM[perm]}
             <br />
-            מכשיר זה: {!checked ? "בודק…" : on ? "רשום לקבלת התראות" : sub ? "רשום, אבל ההתראות כבויות" : "לא רשום"}
+            מכשיר זה: {!checked || !ready ? "בודק…" : on ? "רשום לקבלת התראות" : sub ? "רשום, אבל ההתראות כבויות" : "לא רשום"}
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             {on ? (
-              <button className={btn2} disabled={busy} onClick={disable}><BellOff className="h-4 w-4" /> כיבוי התראות</button>
+              <button className={btn2} disabled={busy || !ready || !!pending} onClick={disable}><BellOff className="h-4 w-4" /> כיבוי התראות</button>
             ) : (
-              <button className={btn} disabled={busy} onClick={enable}><Bell className="h-4 w-4" /> הפעלת התראות</button>
+              <button className={btn} disabled={busy || !ready || !!pending} onClick={enable}><Bell className="h-4 w-4" /> הפעלת התראות</button>
             )}
             <button className={btn2} disabled={busy || !on} onClick={sendTest}><Send className="h-4 w-4" /> שליחת התראת בדיקה</button>
           </div>
           <label className="flex items-center gap-2 text-xs text-foreground">
-            <input type="checkbox" className="h-4 w-4 accent-[var(--primary)]" checked={s.remind_before} onChange={(e) => persist({ ...s, remind_before: e.target.checked })} />
+            <input type="checkbox" className="h-4 w-4 accent-[var(--primary)]" checked={s.remind_before} disabled={!ready || busy || !!pending} onChange={(e) => void persist({ remind_before: e.target.checked })} />
             תזכורת 10 דקות לפני ההתחלה
           </label>
           <label className="flex items-center gap-2 text-xs text-foreground">
-            <input type="checkbox" className="h-4 w-4 accent-[var(--primary)]" checked={s.remind_at_start} onChange={(e) => persist({ ...s, remind_at_start: e.target.checked })} />
+            <input type="checkbox" className="h-4 w-4 accent-[var(--primary)]" checked={s.remind_at_start} disabled={!ready || busy || !!pending} onChange={(e) => void persist({ remind_at_start: e.target.checked })} />
             תזכורת בזמן ההתחלה
           </label>
           <p className="text-xs text-muted-foreground">התזכורות האוטומטיות יופעלו בשלב הבא. כרגע אפשר לשלוח התראת בדיקה בלבד.</p>
