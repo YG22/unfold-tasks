@@ -616,6 +616,9 @@ function Index() {
           </p>
         </header>
 
+        {/* Sign-in could not be verified: tasks, planner and backup stay closed, so nothing is read from or written to guest storage. */}
+        {store.authState !== "unverified" && (
+        <>
         <div className="mb-6 grid grid-cols-3 gap-2 rounded-2xl bg-card p-1.5 shadow-[var(--shadow-soft)]">
           {(
             [
@@ -824,6 +827,8 @@ function Index() {
             setScheduleOpen(null);
           }}
         />
+        </>
+        )}
         <AccountPanel store={store} />
       </main>
     </div>

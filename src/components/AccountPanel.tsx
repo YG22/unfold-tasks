@@ -154,7 +154,15 @@ export function AccountPanel({ store }: { store: Store }) {
   return (
     <section className="mt-6 rounded-2xl bg-card p-4 shadow-[var(--shadow-soft)]">
       <h2 className="mb-1 text-sm font-semibold text-foreground">חשבון</h2>
-      {user ? (
+      {store.authState === "unverified" ? (
+        <div role="alert" data-auth="unverified" className="space-y-2 text-sm">
+          <p className="font-medium text-destructive">לא הצלחנו לבדוק אם החשבון מחובר, בגלל בעיית תקשורת.</p>
+          <p className="text-xs text-muted-foreground">כדי לשמור על הנתונים, המשימות, התכנון והגיבוי אינם זמינים עד שהבדיקה תצליח. שום דבר לא נמחק. הבדיקה חוזרת מעצמה, ואפשר גם לנסות עכשיו.</p>
+          <button type="button" className={btn} disabled={store.verifying} onClick={store.retryAuth}>
+            <RefreshCw className="h-4 w-4" /> {store.verifying ? "בודק…" : "ניסיון חוזר"}
+          </button>
+        </div>
+      ) : user ? (
         <>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-xs text-muted-foreground">

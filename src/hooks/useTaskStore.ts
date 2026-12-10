@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { loadGroups, loadTasks, saveGroups, saveTasks, type Group, type Task } from "@/lib/tasks";
 import { diff, fromRows, isEmpty, rebase, type Changes, type Rows, type State } from "@/lib/cloud";
+import { applyCheck, applyEvent, storageFor, type Auth, type CheckResult } from "@/lib/auth-state";
 
 export type SyncStatus = "local" | "loading" | "synced" | "pending" | "syncing" | "offline" | "error";
 
@@ -42,8 +43,13 @@ export async function pushChanges(c: Changes) {
 }
 
 export function useTaskStore() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  // Three outcomes: confirmed account, confirmed guest, or "unverified" (the backend could not be asked).
+  const [auth, setAuth] = useState<Auth<User>>({ kind: "checking" });
+  const [verifying, setVerifying] = useState(true);
+  const authRef = useRef(auth);
+  const checkId = useRef(0);
+  const put = useCallback((a: Auth<User>) => { authRef.current = a; setAuth(a); }, []);
+  const user = auth.kind === "in" ? auth.user : null;
   const [modeTick, setModeTick] = useState(0);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -51,7 +57,10 @@ export function useTaskStore() {
   const [status, setStatus] = useState<SyncStatus>("loading");
   const [error, setError] = useState("");
 
-  const cloudUid = user && authReady && isCloudMode(user.id) ? user.id : null;
+  // "none" while checking or unverified: neither guest storage nor an account copy is opened.
+  const storage = storageFor(auth, isCloudMode);
+  const authReady = storage.kind !== "none";
+  const cloudUid = storage.kind === "cloud" ? storage.uid : null;
   const cur = useRef<State>(EMPTY);
   cur.current = { tasks, groups };
   const base = useRef<State>(EMPTY);
@@ -59,11 +68,45 @@ export function useTaskStore() {
   const again = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  const verify = useCallback(async () => {
+    const id = ++checkId.current;
+    setVerifying(true);
+    let r: CheckResult<User>;
+    try {
+      const { data, error } = await supabase.auth.getUser();
+      r = { user: data.user ?? null, error };
+    } catch { r = { user: null, error: {} }; }
+    if (id !== checkId.current) return;
+    setVerifying(false);
+    put(applyCheck(authRef.current, r));
+  }, [put]);
+
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => { setUser(data.user ?? null); setAuthReady(true); });
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setUser(s?.user ?? null));
-    return () => data.subscription.unsubscribe();
-  }, []);
+    verify();
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const { data } = supabase.auth.onAuthStateChange((e, s) => {
+      const o = applyEvent(authRef.current, e, s?.user ?? null);
+      if (o.state !== authRef.current) put(o.state);
+      // Never call the auth client from inside its own callback.
+      if (o.recheck) { clearTimeout(t); t = setTimeout(verify, 0); }
+    });
+    return () => { clearTimeout(t); data.subscription.unsubscribe(); };
+  }, [verify, put]);
+
+  // While unverified: check again when the connection returns, the tab becomes visible, and every 10 seconds.
+  const unverified = auth.kind === "unverified";
+  useEffect(() => {
+    if (!unverified) return;
+    const onVis = () => { if (document.visibilityState === "visible") verify(); };
+    window.addEventListener("online", verify);
+    document.addEventListener("visibilitychange", onVis);
+    const iv = setInterval(() => { if (document.visibilityState === "visible") verify(); }, 10000);
+    return () => {
+      window.removeEventListener("online", verify);
+      document.removeEventListener("visibilitychange", onVis);
+      clearInterval(iv);
+    };
+  }, [unverified, verify]);
 
   const sync = useCallback(async (uid: string) => {
     if (busy.current) { again.current = true; return; }
@@ -141,6 +184,7 @@ export function useTaskStore() {
 
   return {
     user, tasks, setTasks, groups, setGroups, ready, status, error,
+    authState: auth.kind, verifying, retryAuth: verify,
     cloud: !!cloudUid,
     retry: () => cloudUid && sync(cloudUid),
     refreshMode: () => setModeTick((n) => n + 1),
