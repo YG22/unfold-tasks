@@ -32,7 +32,7 @@ export const SUGGESTION_REASON_TEXT: Record<SuggestionReason, string> = {
   "no-free-slot": "לא נמצא זמן פנוי מתאים בימים הקרובים.",
 };
 
-const isRealDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && addDays(s, 0) === s;
+export const isRealDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && addDays(s, 0) === s;
 
 export type StartState = "none" | "date-only" | "scheduled" | "malformed";
 /** Classifies a stored start without correcting it. Date-only starts count as unscheduled. */
@@ -44,7 +44,7 @@ export function startState(startAt: unknown): StartState {
 }
 
 /** Problems that can be told from the subtask alone, in the order they are reported. */
-function subtaskProblem(sub: SubTask): SuggestionReason | null {
+export function subtaskProblem(sub: SubTask): SuggestionReason | null {
   if (sub.done) return "completed";
   const st = startState(sub.startAt);
   if (st === "scheduled") return "already-scheduled";

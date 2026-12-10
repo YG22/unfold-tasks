@@ -44,3 +44,7 @@
 # Stage 9C.5 — Task 3: Read-only suggestions UI
 
 - [x] "הצעות לתזמון" section: pick an unscheduled subtask, up to 5 slots, saved-date differences highlighted, calculator explanations, no accept/save action
+
+# Stage 9C.5 — Task 4: Acceptance safety checks
+
+- [x] Read-only check before accepting a slot (stale subtask values, slot still future/available/free, planner/device/reminder time zones, clock changes, overnight) with Hebrew reasons; focused tests; no accept action or writes
