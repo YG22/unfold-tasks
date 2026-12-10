@@ -4,16 +4,36 @@ import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { getVapidPublicKey, removeSubscription, saveSubscription, sendTestPush, sendTestPushAll, simulateReminder } from "@/lib/push.functions";
 import { unb64u } from "@/lib/webpush";
+import { loadSettings, saveOptions, switchZone, zoneNotice, type NotificationSettings, type SettingsDb } from "@/lib/notification-zone";
 
 const btn =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50";
 const btn2 =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-secondary px-4 py-2 text-sm font-medium text-foreground transition hover:bg-accent disabled:opacity-50";
 
-type Settings = { enabled: boolean; remind_before: boolean; remind_at_start: boolean; timezone: string | null };
+type Settings = NotificationSettings;
 type Env = "ok" | "unsupported" | "iframe";
 const SW = "/push-sw.js";
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+const COLS = "enabled,remind_before,remind_at_start,timezone";
+
+/** The only reads and writes of notification settings on this screen. */
+function settingsDb(userId: string): SettingsDb {
+  const stamp = () => new Date().toISOString();
+  return {
+    read: async () => {
+      const { data, error } = await supabase.from("notification_settings").select(COLS).eq("user_id", userId).maybeSingle();
+      return error ? { ok: false } : { ok: true, row: data };
+    },
+    insert: async (row) => !(await supabase.from("notification_settings").insert({ user_id: userId, ...row, updated_at: stamp() })).error,
+    update: async (patch, where) => {
+      let q = supabase.from("notification_settings").update({ ...patch, updated_at: stamp() }).eq("user_id", userId);
+      if (where) q = where.timezone === null ? q.is("timezone", null) : q.eq("timezone", where.timezone);
+      const { data, error } = await q.select("user_id");
+      return error ? null : data.length;
+    },
+  };
+}
 
 const PERM: Record<string, string> = {
   granted: "ניתנה הרשאה",
@@ -34,6 +54,8 @@ export function NotificationsPanel({ userId }: { userId: string }) {
   const [sub, setSub] = useState<PushSubscription | null>(null);
   const [checked, setChecked] = useState(false);
   const [s, setS] = useState<Settings>({ enabled: false, remind_before: true, remind_at_start: true, timezone: null });
+  const [row, setRow] = useState<Settings | null>(null);
+  const [askZone, setAskZone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const getKey = useServerFn(getVapidPublicKey);
@@ -48,20 +70,37 @@ export function NotificationsPanel({ userId }: { userId: string }) {
     else if (window.top !== window.self) setEnv("iframe");
     if ("Notification" in window) setPerm(Notification.permission);
     if ("serviceWorker" in navigator) currentSub().then(setSub).catch(() => {}).finally(() => setChecked(true));
-    (async () => {
-      const { data } = await supabase.from("notification_settings").select("enabled,remind_before,remind_at_start,timezone").maybeSingle();
-      const zone = tz();
-      if (data) {
-        setS(data);
-        if (zone && data.timezone !== zone) await supabase.from("notification_settings").update({ timezone: zone, updated_at: new Date().toISOString() }).eq("user_id", userId);
-      }
-    })();
+    // Read only: opening the app or signing in never changes the saved time zone.
+    let stale = false;
+    setRow(null); setAskZone(false);
+    void loadSettings(settingsDb(userId)).then((data) => { if (!stale && data) { setS(data); setRow(data); } });
+    return () => { stale = true; };
   }, [userId]);
 
   const persist = async (next: Settings) => {
     setS(next);
-    const { error } = await supabase.from("notification_settings").upsert({ user_id: userId, ...next, timezone: tz(), updated_at: new Date().toISOString() });
-    if (error) setMsg({ ok: false, text: "שמירת ההגדרות נכשלה. בדקו את החיבור ונסו שוב." });
+    const r = await saveOptions(settingsDb(userId), next, tz());
+    if (r.ok) { setS(r.settings); setRow(r.settings); }
+    else setMsg({ ok: false, text: "שמירת ההגדרות נכשלה. בדקו את החיבור ונסו שוב." });
+  };
+
+  const device = tz();
+  const notice = zoneNotice(row, device);
+  const changeZone = async () => {
+    if (busy || !row || !device) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await switchZone(settingsDb(userId), { from: row.timezone, to: device, confirmed: true });
+      if (r.ok) {
+        const next = { ...row, timezone: r.timezone };
+        setRow(next); setS((p) => ({ ...p, timezone: r.timezone }));
+        setMsg({ ok: true, text: "אזור הזמן של התזכורות עודכן." });
+      } else if (r.reason === "changed-elsewhere") {
+        const fresh = await loadSettings(settingsDb(userId));
+        if (fresh) { setRow(fresh); setS(fresh); }
+        setMsg({ ok: false, text: "אזור הזמן השמור השתנה בינתיים במכשיר אחר. בדקו אותו ונסו שוב." });
+      } else setMsg({ ok: false, text: "עדכון אזור הזמן נכשל. בדקו את החיבור ונסו שוב." });
+    } finally { setBusy(false); setAskZone(false); }
   };
 
   const register = async () => {
@@ -159,6 +198,29 @@ export function NotificationsPanel({ userId }: { userId: string }) {
   return (
     <div className="mt-3 space-y-2 rounded-xl border border-border p-3 text-sm">
       <p className="font-medium text-foreground">התראות</p>
+      {notice !== "none" && row && device && (
+        <div role="status" data-zone-notice={notice} className="space-y-2 rounded-lg bg-secondary p-2 text-xs text-foreground">
+          {notice === "unset" ? (
+            <>
+              <p>עדיין לא נשמר אזור זמן לתזכורות, ולכן הן לא יישלחו.</p>
+              <button type="button" className={btn2} disabled={busy} onClick={changeZone}>שמירת אזור הזמן של המכשיר (<span dir="ltr">{device}</span>)</button>
+            </>
+          ) : !askZone ? (
+            <>
+              <p>התזכורות מחושבות לפי אזור הזמן <span dir="ltr" className="font-medium">{row.timezone}</span>, אבל המכשיר הזה מוגדר ל־<span dir="ltr" className="font-medium">{device}</span>. אזור הזמן השמור לא משתנה מעצמו.</p>
+              <button type="button" className={btn2} disabled={busy} onClick={() => setAskZone(true)}>מעבר לאזור הזמן של המכשיר</button>
+            </>
+          ) : (
+            <>
+              <p>לשנות את אזור הזמן של התזכורות מ־<span dir="ltr" className="font-medium">{row.timezone}</span> ל־<span dir="ltr" className="font-medium">{device}</span>? כל התזכורות העתידיות בחשבון יישלחו לפי האזור החדש.</p>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <button type="button" className={btn} disabled={busy} onClick={changeZone}>אישור שינוי</button>
+                <button type="button" className={btn2} disabled={busy} onClick={() => setAskZone(false)}>ביטול</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {env === "unsupported" ? (
         <p className="text-xs text-destructive">הדפדפן הזה לא תומך בהתראות. באנדרואיד השתמשו ב-Chrome מעודכן; באייפון יש להתקין את האפליקציה למסך הבית (iOS 16.4 ומעלה).</p>
       ) : env === "iframe" ? (

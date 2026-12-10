@@ -1,0 +1,1 @@
+- Notification settings are read and written only through src/lib/notification-zone.ts (read-only load, saveOptions keeps a saved zone, switchZone needs confirmation and a still-matching saved zone) — why: a saved reminder zone must never change implicitly.
