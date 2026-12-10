@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { loadGroups, loadTasks, saveGroups, saveTasks, type Group, type Task } from "@/lib/tasks";
-import { conflictText, diff, fromRows, isEmpty, merge3, type Changes, type Rows, type State } from "@/lib/cloud";
+import { conflictText, diff, expectFor, fromRows, isEmpty, merge3, retryAfter, takeVersions, type Changes, type Expect, type Fetched, type State } from "@/lib/cloud";
 import { applyCheck, applyEvent, storageFor, type Auth, type CheckResult } from "@/lib/auth-state";
 
 export type SyncStatus = "local" | "loading" | "synced" | "pending" | "syncing" | "offline" | "error";
@@ -26,19 +26,21 @@ export const hasPendingFor = (uid: string) => {
   return !!c && !isEmpty(diff(c.base, c.working));
 };
 
-export async function fetchCloud(): Promise<Rows> {
+/** The account's rows plus, beside them, each row's version (updated_at as the exact text received). */
+export async function fetchCloud(): Promise<Fetched> {
   const [g, l, s] = await Promise.all([
-    supabase.from("task_groups").select("id,title,position"),
-    supabase.from("task_lists").select("id,group_id,title,position"),
-    supabase.from("subtasks").select("id,list_id,title,done,position,due_date,start_date,start_time,duration_min"),
+    supabase.from("task_groups").select("id,title,position,updated_at"),
+    supabase.from("task_lists").select("id,group_id,title,position,updated_at"),
+    supabase.from("subtasks").select("id,list_id,title,done,position,due_date,start_date,start_time,duration_min,updated_at"),
   ]);
   const err = g.error || l.error || s.error;
   if (err) throw err;
-  return { groups: g.data!, lists: l.data!, subtasks: s.data! };
+  return takeVersions({ groups: g.data!, lists: l.data!, subtasks: s.data! });
 }
 
-export async function pushChanges(c: Changes) {
-  const { error } = await supabase.rpc("apply_task_changes", { p: c as never });
+/** With `expect` the backend refuses the whole save if any row changed since the read; without it the save is unchecked. */
+export async function pushChanges(c: Changes, expect?: Expect) {
+  const { error } = await supabase.rpc("apply_task_changes", { p: (expect ? { ...c, expect } : c) as never });
   if (error) throw error;
 }
 
@@ -117,22 +119,32 @@ export function useTaskStore() {
     setStatus("syncing");
     try {
       // Read first, then merge the last synced copy, this device and the account; nothing is sent if the read fails.
-      const snap = cur.current;
-      const remote = fromRows(await fetchCloud());
-      const first = merge3(base.current, snap, remote);
-      // Edits made on this device while the read was running are merged the same way.
-      const second = merge3(snap, cur.current, first.state);
-      const working = second.state;
-      const found = [...first.conflicts, ...second.conflicts].map(conflictText);
-      if (found.length) setConflicts((c) => [...c, ...found.filter((t) => !c.includes(t))].slice(-8));
-      base.current = remote;
-      if (!isEmpty(diff(cur.current, working))) { cur.current = working; setTasks(working.tasks); setGroups(working.groups); }
-      writeCache(uid, { base: remote, working });
-      const changes = diff(remote, working);
-      if (!isEmpty(changes)) {
-        await pushChanges(changes);
+      // A save the backend refuses as stale (another device saved after this read) stores nothing: read, merge and
+      // send again, at most three times in one sync.
+      for (let refusals = 0; ;) {
+        const snap = cur.current;
+        const got = await fetchCloud();
+        const remote = fromRows(got);
+        const first = merge3(base.current, snap, remote);
+        // Edits made on this device while the read was running are merged the same way.
+        const second = merge3(snap, cur.current, first.state);
+        const working = second.state;
+        const found = [...first.conflicts, ...second.conflicts].map(conflictText);
+        if (found.length) setConflicts((c) => [...c, ...found.filter((t) => !c.includes(t))].slice(-8));
+        base.current = remote;
+        if (!isEmpty(diff(cur.current, working))) { cur.current = working; setTasks(working.tasks); setGroups(working.groups); }
+        writeCache(uid, { base: remote, working });
+        const changes = diff(remote, working);
+        if (isEmpty(changes)) break;
+        try {
+          await pushChanges(changes, expectFor(changes, got.versions));
+        } catch (e) {
+          if (retryAfter(e, ++refusals)) continue;
+          throw e;
+        }
         base.current = working;
         writeCache(uid, { base: working, working: cur.current });
+        break;
       }
       const left = !isEmpty(diff(base.current, cur.current));
       setError("");

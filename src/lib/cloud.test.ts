@@ -1,6 +1,6 @@
 // @ts-nocheck -- fixture indexing in tests
 import { describe, expect, it } from "bun:test";
-import { conflictText, diff, fromRows, isEmpty, merge3, normalizeIds, rebase, toRows, verifyContains } from "./cloud";
+import { conflictText, diff, expectFor, fromRows, isEmpty, isVersionConflict, merge3, normalizeIds, rebase, retryAfter, takeVersions, toRows, verifyContains } from "./cloud";
 
 const st = {
   groups: [{ id: "g1", title: "לימודים" }],
@@ -275,5 +275,79 @@ describe("offline edits and repeated sync", () => {
     const m = merge3(B, editedMeanwhile, mergedDuringSync);
     expect(S(m.state, "s1")).toMatchObject({ title: "שם", done: true });
     expect(m.conflicts).toEqual([]);
+  });
+});
+
+describe("row versions for checked saves", () => {
+  const V1 = "2026-12-10T18:55:02.616672+00:00", V2 = "2026-12-10T18:55:02.616673+00:00";
+  const raw = {
+    groups: [{ id: "g1", title: "לימודים", position: 0, updated_at: V1 }],
+    lists: [
+      { id: "a", group_id: "g1", title: "מתמטיקה", position: 0, updated_at: V1 },
+      { id: "b", group_id: null, title: "כללי", position: 1, updated_at: V2 },
+    ],
+    subtasks: [
+      { id: "s1", list_id: "a", title: "תרגיל", done: false, position: 0, due_date: null, start_date: null, start_time: null, duration_min: null, updated_at: V2 },
+      { id: "s2", list_id: "a", title: "קריאה", done: false, position: 1, due_date: null, start_date: null, start_time: null, duration_min: null, updated_at: V1 },
+    ],
+  };
+  const got = takeVersions(raw);
+
+  it("keeps versions beside the data as the exact text received, microseconds included", () => {
+    expect(got.versions).toEqual({ groups: { g1: V1 }, lists: { a: V1, b: V2 }, subtasks: { s1: V2, s2: V1 } });
+    expect(got.versions.subtasks.s1).not.toBe(new Date(V2).toISOString());
+    expect(JSON.stringify([got.groups, got.lists, got.subtasks])).not.toContain("updated_at");
+    expect(JSON.stringify(fromRows(got))).not.toContain(V1);
+  });
+
+  it("expects versions only for the rows a save touches; new rows get null; deletes are included", () => {
+    const remote = fromRows(got);
+    const local = structuredClone(remote);
+    local.tasks[0].subtasks[0].done = true;                       // update s1
+    local.tasks[0].subtasks.splice(1, 1);                         // delete s2
+    local.tasks[0].subtasks.push({ id: "s3", title: "חדש", done: false, dueDate: null, startAt: null, durationMin: null }); // create s3
+    local.tasks.splice(1, 1);                                     // delete b
+    const c = diff(remote, local);
+    expect(expectFor(c, got.versions)).toEqual({ groups: {}, lists: { b: V2 }, subtasks: { s1: V2, s3: null, s2: V1 } });
+  });
+
+  it("covers every upserted and deleted id, and nothing for an empty save", () => {
+    const c = { groups: [{ id: "g1" }, { id: "g9" }], lists: [], subtasks: [], delete_groups: [], delete_lists: ["a"], delete_subtasks: ["zz"] };
+    expect(expectFor(c, got.versions)).toEqual({ groups: { g1: V1, g9: null }, lists: { a: V1 }, subtasks: { zz: null } });
+    expect(expectFor(diff(fromRows(got), fromRows(got)), got.versions)).toEqual({ groups: {}, lists: {}, subtasks: {} });
+  });
+
+  it("does not take a version from an inherited property name", () => {
+    const c = { groups: [], lists: [], subtasks: [{ id: "constructor" }], delete_groups: [], delete_lists: [], delete_subtasks: [] };
+    expect(expectFor(c, got.versions).subtasks).toEqual({ constructor: null });
+  });
+
+  it("recognises a refused checked save by code, or by message prefix as fallback", () => {
+    expect(isVersionConflict({ code: "TC001", message: "task_conflict: subtasks x (changed or deleted)" })).toBe(true);
+    expect(isVersionConflict({ code: "TC001" })).toBe(true);
+    expect(isVersionConflict({ code: "P0001", message: "task_conflict: lists x" })).toBe(true);
+    expect(isVersionConflict(new Error("task_conflict: groups x"))).toBe(true);
+    expect(isVersionConflict({ code: "23505", message: "duplicate key" })).toBe(false);
+    expect(isVersionConflict({ code: "P0001", message: "not authenticated" })).toBe(false);
+    expect(isVersionConflict(new TypeError("Failed to fetch"))).toBe(false);
+    expect(isVersionConflict(null)).toBe(false);
+    expect(isVersionConflict("TC001")).toBe(false);
+  });
+
+  it("retries after the first and second refusal, stops at the third, never retries other errors", () => {
+    const conflict = { code: "TC001", message: "task_conflict: subtasks x" };
+    expect(retryAfter(conflict, 1)).toBe(true);
+    expect(retryAfter(conflict, 2)).toBe(true);
+    expect(retryAfter(conflict, 3)).toBe(false);
+    expect(retryAfter(new TypeError("Failed to fetch"), 1)).toBe(false);
+  });
+
+  it("a lost save reply resolves on the next read without a new save or a warning", () => {
+    const base = fromRows(got);
+    const local = structuredClone(base);
+    local.tasks[0].subtasks[0].title = "תרגיל 2";
+    const m = merge3(base, local, structuredClone(local)); // the account already holds the save
+    expect(m.conflicts).toEqual([]);
+    expect(isEmpty(diff(local, m.state))).toBe(true);
   });
 });

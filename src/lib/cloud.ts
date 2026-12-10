@@ -201,6 +201,47 @@ export function merge3(base: State, local: State, remote: State): Merge {
   return { state: fromRows({ groups, lists, subtasks }), conflicts: out };
 }
 
+// ---- Row versions for checked saves ----
+// A version is a row's updated_at exactly as the backend returned it (text, microseconds kept; never a Date).
+// Versions live beside the data of one read and are never stored on the device.
+export type Versions = { groups: Record<string, string>; lists: Record<string, string>; subtasks: Record<string, string> };
+export type Expect = { groups: Record<string, string | null>; lists: Record<string, string | null>; subtasks: Record<string, string | null> };
+export type Fetched = Rows & { versions: Versions };
+
+type Stamped<T> = T & { updated_at: string };
+export function takeVersions(raw: { groups: Stamped<GRow>[]; lists: Stamped<LRow>[]; subtasks: Stamped<SRow>[] }): Fetched {
+  const split = <T extends { id: string }>(rows: Stamped<T>[]) => {
+    const v: Record<string, string> = {};
+    const data = rows.map(({ updated_at, ...rest }) => { v[rest.id] = updated_at; return rest as unknown as T; });
+    return { data, v };
+  };
+  const g = split<GRow>(raw.groups), l = split<LRow>(raw.lists), s = split<SRow>(raw.subtasks);
+  return { groups: g.data, lists: l.data, subtasks: s.data, versions: { groups: g.v, lists: l.v, subtasks: s.v } };
+}
+
+/** Expected versions for exactly the rows a save touches; null = "this row was not in the read made just before". */
+export function expectFor(c: Changes, v: Versions): Expect {
+  const pick = (ids: string[], known: Record<string, string>) =>
+    Object.fromEntries(ids.map((id) => [id, Object.hasOwn(known, id) ? known[id]! : null]));
+  return {
+    groups: pick([...c.groups.map((x) => x.id), ...c.delete_groups], v.groups),
+    lists: pick([...c.lists.map((x) => x.id), ...c.delete_lists], v.lists),
+    subtasks: pick([...c.subtasks.map((x) => x.id), ...c.delete_subtasks], v.subtasks),
+  };
+}
+
+export const CONFLICT_CODE = "TC001";
+/** True when the backend refused a checked save because a row changed since it was read (nothing was stored). */
+export function isVersionConflict(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const { code, message } = e as { code?: unknown; message?: unknown };
+  return code === CONFLICT_CODE || (typeof message === "string" && message.startsWith("task_conflict:"));
+}
+
+export const MAX_CONFLICTS = 3;
+/** After a refused save: read, merge and send again, unless this was the third refusal in one sync. */
+export const retryAfter = (e: unknown, refusals: number) => isVersionConflict(e) && refusals < MAX_CONFLICTS;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Deterministic: the same legacy id always maps to the same uuid, so retries never duplicate.
