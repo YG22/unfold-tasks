@@ -10,6 +10,7 @@ import { usePlanner } from "./usePlanner";
 import { EventDialog, type DialogTarget } from "./PlannerEventDialog";
 import { PlannerAvailability } from "./PlannerAvailability";
 import { SubtaskDialog } from "./PlannerSubtaskDialog";
+import { PlannerSuggestions } from "./PlannerSuggestions";
 
 const HOUR_PX = 44;
 const hours = Array.from({ length: 24 }, (_, h) => h);
@@ -132,6 +133,7 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
               </div>
             </div>
           </div>
+          <PlannerSuggestions key={`s-${userId ?? "guest"}`} data={state.data} tasks={tasks} tz={tz} />
           <PlannerAvailability key={userId ?? "guest"} rules={state.data.availability} writer={p.writer} />
         </>
       )}

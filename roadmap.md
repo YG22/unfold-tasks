@@ -40,3 +40,7 @@
 # Stage 9C.5 — Task 2: Scheduling calculation adapter
 
 - [x] Read-only suggestions for unscheduled subtasks (availability, events, exceptions, travel, scheduled subtasks, neighbouring dates, due dates, DST) with reasons when none; focused tests; no UI or writes
+
+# Stage 9C.5 — Task 3: Read-only suggestions UI
+
+- [x] "הצעות לתזמון" section: pick an unscheduled subtask, up to 5 slots, saved-date differences highlighted, calculator explanations, no accept/save action
