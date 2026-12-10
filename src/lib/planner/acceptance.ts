@@ -17,15 +17,16 @@ export const proposalFrom = (r: Extract<SuggestionResult, { ok: true }>, s: Slot
 
 /**
  * The zones that will read the saved wall-clock start. `device` is how the task list shows it; `reminder` is the zone the
- * reminder job converts it with: "none" when no reminders can fire for this user, "unknown" when it could not be read.
+ * reminder job converts it with: "none" when no reminders can fire for this user, "unknown" when it could not be read,
+ * "missing" when reminders are on without a saved zone. Build it with acceptanceZones() in reminder-zone.ts.
  */
-export type AcceptanceZones = { planner: string; device: string; reminder: "none" | "unknown" | { tz: string } };
+export type AcceptanceZones = { planner: string; device: string; reminder: "none" | "unknown" | "missing" | { tz: string } };
 
 export type AcceptanceBlock =
   | Extract<SuggestionReason, "not-found" | "completed" | "already-scheduled" | "malformed-start" | "missing-duration" | "invalid-duration" | "invalid-due-date" | "due-passed" | "invalid-time-zone" | "no-availability">
   | "invalid-proposal" | "duration-changed" | "due-date-changed" | "stored-date-changed"
   | "slot-passed" | "slot-after-due" | "slot-day-off" | "slot-outside-availability" | "slot-taken"
-  | "unsafe-clock-change" | "device-zone-mismatch" | "reminder-zone-mismatch" | "reminder-zone-unknown";
+  | "unsafe-clock-change" | "device-zone-mismatch" | "reminder-zone-mismatch" | "reminder-zone-unknown" | "reminder-zone-missing" | "reminder-zone-invalid";
 
 const OWN_TEXT = {
   "invalid-proposal": "ההצעה אינה תקינה. יש לבקש הצעות חדשות.",
@@ -41,6 +42,8 @@ const OWN_TEXT = {
   "device-zone-mismatch": "אזור הזמן של המכשיר שונה מאזור הזמן של התכנון, ולכן השעה תוצג במשימה בזמן אחר. לא ניתן לקבוע את ההצעה.",
   "reminder-zone-mismatch": "אזור הזמן של התזכורות שונה מאזור הזמן של התכנון, ולכן התזכורת הייתה נשלחת בזמן אחר. לא ניתן לקבוע את ההצעה.",
   "reminder-zone-unknown": "לא ניתן לבדוק את אזור הזמן של התזכורות כרגע. יש לנסות שוב מאוחר יותר.",
+  "reminder-zone-missing": "התזכורות פעילות אך לא נשמר להן אזור זמן, ולכן לא ניתן לדעת מתי תישלח התזכורת. יש לפתוח את הגדרות ההתראות ולנסות שוב.",
+  "reminder-zone-invalid": "אזור הזמן השמור של התזכורות אינו תקין. יש לפתוח את הגדרות ההתראות ולנסות שוב.",
 } as const;
 export const ACCEPTANCE_TEXT: Record<AcceptanceBlock, string> = { ...SUGGESTION_REASON_TEXT, ...OWN_TEXT };
 
@@ -88,13 +91,15 @@ export function checkAcceptance(data: PlannerData, tasks: readonly Task[], p: Sl
   // Clock safety in the planner zone: the wall clock must name exactly one instant, and the end is real elapsed time.
   const { planner, device, reminder } = opts.zones;
   let local;
-  try { local = checkLocal(p.date, p.time, planner); toLocal(p.start, device); if (typeof reminder === "object") toLocal(p.start, reminder.tz); }
+  try { local = checkLocal(p.date, p.time, planner); toLocal(p.start, device); }
   catch { return fail("invalid-time-zone"); }
+  if (reminder === "unknown") return fail("reminder-zone-unknown");
+  if (reminder === "missing") return fail("reminder-zone-missing");
+  if (typeof reminder === "object") try { toLocal(p.start, reminder.tz); } catch { return fail("reminder-zone-invalid"); }
   if (local.status !== "normal") return fail("unsafe-clock-change");
   if (local.utc !== p.start || p.end !== p.start + p.durationMin * MIN) return fail("invalid-proposal");
 
   if (!sameReading(p, planner, device)) return fail("device-zone-mismatch");
-  if (reminder === "unknown") return fail("reminder-zone-unknown");
   if (typeof reminder === "object" && !sameReading(p, planner, reminder.tz)) return fail("reminder-zone-mismatch");
 
   if (p.start < opts.now) return fail("slot-passed");

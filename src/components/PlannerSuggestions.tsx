@@ -2,11 +2,14 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, Info, Lightbulb, Moon } from "lucide-react";
 import type { PlannerData } from "@/lib/planner/data";
+import { checkAcceptance, proposalFrom, type AcceptanceZones } from "@/lib/planner/acceptance";
+import { isZoneBlock } from "@/lib/planner/reminder-zone";
 import { suggestForSubtask, unscheduledSubtasks, SUGGESTION_DEFAULT_COUNT } from "@/lib/planner/suggestions";
 import { longDate } from "@/lib/planner/view";
 import type { Task } from "@/lib/tasks";
 
-export function PlannerSuggestions({ data, tasks, tz }: { data: PlannerData; tasks: readonly Task[]; tz: string }) {
+/** `zones` come from acceptanceZones(); `zonesPending` hides the time-zone note while the reminder settings are still loading. */
+export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending }: { data: PlannerData; tasks: readonly Task[]; tz: string; zones: AcceptanceZones; zonesPending: boolean }) {
   const choices = useMemo(() => unscheduledSubtasks(tasks), [tasks]);
   const [picked, setPicked] = useState("");
   const choice = choices.find((c) => `${c.taskId}|${c.subtaskId}` === picked) ?? null;
@@ -16,6 +19,14 @@ export function PlannerSuggestions({ data, tasks, tz }: { data: PlannerData; tas
     [choice?.taskId, choice?.subtaskId, data, tasks, tz],
   );
   const stored = result?.storedDate ?? null;
+  // Read-only: runs the acceptance check on the shown slots only to explain a time-zone problem early. Nothing is accepted or saved.
+  const zoneNote = useMemo(() => {
+    if (!result?.ok || zonesPending) return null;
+    const now = Date.now();
+    const hits = result.suggestions.map((s) => checkAcceptance(data, tasks, proposalFrom(result, s), { now, zones })).filter((c) => !c.ok && isZoneBlock(c.reason));
+    const first = hits[0];
+    return first && !first.ok ? { reason: first.reason, message: first.message, all: hits.length === result.suggestions.length } : null;
+  }, [result, data, tasks, zones.planner, zones.device, JSON.stringify(zones.reminder), zonesPending]);
   return (
     <section aria-labelledby="planner-suggestions-title" dir="rtl" className="mt-5 border-t border-border pt-4">
       <h2 id="planner-suggestions-title" className="mb-1 flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -42,6 +53,12 @@ export function PlannerSuggestions({ data, tasks, tz }: { data: PlannerData; tas
             {result && !result.ok && (
               <p role="status" data-reason={result.reason} className="flex items-start gap-2 rounded-lg bg-secondary px-3 py-2 text-sm text-foreground">
                 <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />{result.message}
+              </p>
+            )}
+            {zoneNote && (
+              <p role="status" data-zone-block={zoneNote.reason} className="mb-2 flex items-start gap-2 rounded-lg bg-secondary px-3 py-2 text-sm text-foreground">
+                <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                <span>{zoneNote.all ? "" : "בחלק מההצעות: "}{zoneNote.message}</span>
               </p>
             )}
             {result?.ok && (

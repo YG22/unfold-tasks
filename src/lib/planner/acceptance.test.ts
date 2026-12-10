@@ -110,7 +110,9 @@ describe("time zones", () => {
     blocked(check(data(), tasks, p, { zones: zones({ reminder: { tz: "Europe/London" } }) }), "reminder-zone-mismatch");
     blocked(check(data(), tasks, p, { zones: zones({ reminder: "unknown" }) }), "reminder-zone-unknown");
     blocked(check(data(), tasks, p, { zones: zones({ planner: "Not/AZone" }) }), "invalid-time-zone");
-    blocked(check(data(), tasks, p, { zones: zones({ reminder: { tz: "Not/AZone" } }) }), "invalid-time-zone");
+    blocked(check(data(), tasks, p, { zones: zones({ reminder: { tz: "Not/AZone" } }) }), "reminder-zone-invalid");
+    blocked(check(data(), tasks, p, { zones: zones({ reminder: "missing" }) }), "reminder-zone-missing");
+    blocked(check(data(), tasks, p, { zones: zones({ device: "" }) }), "invalid-time-zone");
     // A planner zone that differs from the device blocks even when the slot itself is free.
     const ny = suggestForSubtask(data(), tasks, "t1", "s1", { now: NOW, tz: "America/New_York", days: 8 });
     blocked(check(data(), tasks, proposalFrom(ny, ny.suggestions[0]), { zones: zones({ planner: "America/New_York" }) }), "device-zone-mismatch");

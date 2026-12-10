@@ -1,6 +1,8 @@
 // "התכנון שלי": weekly and daily calendar with event management (create, edit, cancel one occurrence, delete).
 // Scheduled subtasks are drawn read-only from the task data the page already holds; this screen never writes tasks.
 // Writes go only through the existing planner stores (guest storage or signed-in sync) via src/lib/planner/editor.ts.
+import { acceptanceZones } from "@/lib/planner/reminder-zone";
+import { useReminderSettings } from "./useReminderZone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarDays, Check, ChevronLeft, ChevronRight, CloudOff, Loader2, Moon, Plus, Square, SquareCheck } from "lucide-react";
 import { calendarWeek, hebrewWeekday, layoutDays, shortDate, type CalendarBlock } from "@/lib/planner/view";
@@ -14,6 +16,8 @@ import { PlannerSuggestions } from "./PlannerSuggestions";
 
 const HOUR_PX = 44;
 const hours = Array.from({ length: 24 }, (_, h) => h);
+/** The device zone exactly as the browser reports it; empty when unknown, which blocks acceptance instead of guessing. */
+const deviceTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "";
 const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jerusalem";
 
 const SAVE_LABEL: Record<string, string> = { saved: "נשמר", pending: "ממתין לשמירה…", syncing: "שומר…", offline: "אין חיבור – השינויים יישמרו כשיחזור", conflict: "יש שינוי שלא נשמר", error: "שגיאה בשמירה", local: "נשמר במכשיר" };
@@ -27,6 +31,8 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
   const [mode, setMode] = useState<"week" | "day">("week");
   const [anchor, setAnchor] = useState(today);
   const tz = (state.status === "ready" && state.data.settings.timezone) || browserTz();
+  const reminderSettings = useReminderSettings(userId);
+  const zones = acceptanceZones(tz, deviceTz(), reminderSettings);
   const dates = mode === "week" ? calendarWeek(anchor) : [anchor];
   const layout = useMemo(() => (state.status === "ready" ? layoutDays(state.data, dates, tz, tasks) : {}), [state, dates.join(), tz, tasks]);
   const empty = state.status === "ready" && Object.values(layout).every((l) => !l.length);
@@ -133,7 +139,7 @@ export function PlannerView({ userId, today, tasks }: { userId: string | null; t
               </div>
             </div>
           </div>
-          <PlannerSuggestions key={`s-${userId ?? "guest"}`} data={state.data} tasks={tasks} tz={tz} />
+          <PlannerSuggestions key={`s-${userId ?? "guest"}`} data={state.data} tasks={tasks} tz={tz} zones={zones} zonesPending={reminderSettings.status === "loading"} />
           <PlannerAvailability key={userId ?? "guest"} rules={state.data.availability} writer={p.writer} />
         </>
       )}

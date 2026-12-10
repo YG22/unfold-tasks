@@ -48,3 +48,7 @@
 # Stage 9C.5 — Task 4: Acceptance safety checks
 
 - [x] Read-only check before accepting a slot (stale subtask values, slot still future/available/free, planner/device/reminder time zones, clock changes, overnight) with Hebrew reasons; focused tests; no accept action or writes
+
+# Stage 9C.5 — Task 5: Reminder time zone for the acceptance check
+
+- [x] Acceptance check receives the effective reminder zone from the existing notification settings (read-only); missing, invalid or unavailable zones block with Hebrew reasons; focused tests; no accept action, no settings or reminder changes
