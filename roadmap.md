@@ -36,3 +36,7 @@
 # Stage 9C.4 — Task 2: Subtask display details
 
 - [x] Tapping a scheduled subtask opens read-only details (title, list, date, start, duration, status) with visible 30-minute-fallback and clock-change explanations
+
+# Stage 9C.5 — Task 2: Scheduling calculation adapter
+
+- [x] Read-only suggestions for unscheduled subtasks (availability, events, exceptions, travel, scheduled subtasks, neighbouring dates, due dates, DST) with reasons when none; focused tests; no UI or writes
