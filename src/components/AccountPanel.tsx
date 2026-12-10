@@ -177,6 +177,15 @@ export function AccountPanel({ store }: { store: Store }) {
               ) : (
                 <p>המשימות מוצגות כרגע מהמכשיר הזה.</p>
               )}
+              {store.conflicts.length > 0 && (
+                <div role="alert" data-sync-conflicts className="mt-2 rounded-md border border-destructive/50 p-2 text-destructive">
+                  <p className="font-medium">שינויים התנגשו עם מכשיר אחר:</p>
+                  <ul className="mt-1 list-disc space-y-1 ps-4">
+                    {store.conflicts.map((t) => <li key={t}>{t}</li>)}
+                  </ul>
+                  <button type="button" className="mt-1 underline" onClick={store.dismissConflicts}>הבנתי</button>
+                </div>
+              )}
             </div>
             <button type="button" className={btn} onClick={signOut}><LogOut className="h-4 w-4" /> התנתקות</button>
           </div>

@@ -80,6 +80,127 @@ export function rebase(remote: State, pending: Changes): State {
   });
 }
 
+// ---- Three-way merge (last synced copy, this device, fresh account data) ----
+// Fields merge in groups, never one by one: a group changed only here keeps this device's value, a group
+// changed only elsewhere takes the account's value, and a group changed on both sides keeps this device's
+// value and is reported. A deletion always stands; an edit it discards is reported, never silently recreated.
+export type ConflictKind =
+  | "title" | "done" | "schedule" | "place" | "group" | "order"
+  | "deleted-remote" | "deleted-local" | "parent-deleted-remote" | "parent-deleted-local";
+export type Conflict = { table: "group" | "list" | "subtask"; id: string; title: string; kind: ConflictKind };
+export type Merge = { state: State; conflicts: Conflict[] };
+
+type AnyRow = { id: string; title: string; position: number };
+const NOUN = { group: "הקבוצה", list: "המשימה", subtask: "תת־המשימה" } as const;
+const ORDER = { group: "סדר הקבוצות", list: "סדר המשימות", subtask: "סדר תתי־המשימות במשימה" } as const;
+
+export function conflictText(c: Conflict): string {
+  const n = `${NOUN[c.table]} «${c.title}»`;
+  switch (c.kind) {
+    case "title": return `השם של ${n} שונה גם במכשיר אחר. נשמר השם מהמכשיר הזה.`;
+    case "done": return `סימון ההשלמה של ${n} שונה גם במכשיר אחר. נשמר המצב מהמכשיר הזה.`;
+    case "schedule": return `התזמון של ${n} (תאריך יעד, התחלה ומשך) שונה גם במכשיר אחר. נשמר התזמון מהמכשיר הזה.`;
+    case "place": return `${n} הועברה למשימה אחרת גם במכשיר אחר. נשמר המיקום מהמכשיר הזה.`;
+    case "group": return `הקבוצה של ${n} שונתה גם במכשיר אחר. נשמרה הבחירה מהמכשיר הזה.`;
+    case "order": return c.table === "subtask"
+      ? `${ORDER.subtask} «${c.title}» שונה גם במכשיר אחר. נשמר הסדר מהמכשיר הזה.`
+      : `${ORDER[c.table]} שונה גם במכשיר אחר. נשמר הסדר מהמכשיר הזה.`;
+    case "deleted-remote": return `${n} נמחקה במכשיר אחר בזמן ששיניתם אותה כאן. היא נשארה מחוקה, והשינוי שלכם לא נשמר.`;
+    case "deleted-local": return `${n} שמחקתם כאן שונתה במכשיר אחר. היא נמחקה, והשינוי מהמכשיר האחר לא נשמר.`;
+    case "parent-deleted-remote": return `המשימה של ${n} נמחקה במכשיר אחר, ולכן תת־המשימה שהוספתם או שיניתם כאן לא נשמרה.`;
+    case "parent-deleted-local": return `מחקתם כאן משימה שקיבלה במכשיר אחר את ${n}. תת־המשימה נמחקה יחד עם המשימה.`;
+  }
+}
+
+const idMap = <T extends { id: string }>(rows: T[]) => new Map(rows.map((x) => [x.id, x]));
+
+function mergeRows<T extends AnyRow>(
+  table: Conflict["table"], b: T[], l: T[], r: T[], fields: Partial<Record<ConflictKind, (keyof T)[]>>, out: Conflict[],
+): T[] {
+  const B = idMap(b), L = idMap(l), R = idMap(r);
+  const groups = Object.entries(fields) as [ConflictKind, (keyof T)[]][];
+  const pick = (x: T, ks: (keyof T)[]) => JSON.stringify(ks.map((k) => x[k]));
+  const changed = (x: T, y: T) => groups.some(([, ks]) => pick(x, ks) !== pick(y, ks));
+  const res: T[] = [];
+  for (const id of new Set([...r, ...l].map((x) => x.id))) {
+    const lo = L.get(id), ro = R.get(id), bo = B.get(id);
+    if (lo && ro) {
+      const m = { ...ro };
+      for (const [kind, ks] of groups) {
+        const here = !bo || pick(lo, ks) !== pick(bo, ks);
+        if (!here || pick(lo, ks) === pick(ro, ks)) continue;
+        if (bo && pick(ro, ks) !== pick(bo, ks)) out.push({ table, id, title: lo.title, kind });
+        for (const k of ks) m[k] = lo[k];
+      }
+      res.push(m);
+    } else if (lo) {
+      if (!bo) res.push(lo);
+      else if (changed(lo, bo)) out.push({ table, id, title: lo.title, kind: "deleted-remote" });
+    } else if (ro) {
+      if (!bo) res.push(ro);
+      else if (changed(ro, bo)) out.push({ table, id, title: ro.title, kind: "deleted-local" });
+    }
+  }
+  return res;
+}
+
+// Order is merged as a sequence, not as position numbers, so a sibling added or removed elsewhere is not a clash.
+function mergeOrder<T extends AnyRow>(
+  table: Conflict["table"], b: T[], l: T[], r: T[], merged: T[], parentOf: (x: T) => string,
+  titleOf: (parent: string) => string, out: Conflict[],
+): T[] {
+  const parents = new Map<string, Set<string>>();
+  for (const x of merged) parents.set(parentOf(x), (parents.get(parentOf(x)) ?? new Set<string>()).add(x.id));
+  const seq = (rows: T[], p: string, keep: Set<string>) =>
+    rows.filter((x) => parentOf(x) === p && keep.has(x.id)).sort(byPos).map((x) => x.id);
+  const rel = (a: string[], other: string[]) => { const o = new Set(other); return a.filter((id) => o.has(id)).join(); };
+  const pos = new Map<string, number>();
+  for (const [p, ids] of parents) {
+    const bs = seq(b, p, ids), ls = seq(l, p, ids), rs = seq(r, p, ids);
+    const here = rel(bs, ls) !== rel(ls, bs), there = rel(bs, rs) !== rel(rs, bs);
+    if (here && there && rel(ls, rs) !== rel(rs, ls)) out.push({ table, id: p, title: titleOf(p), kind: "order" });
+    const [first, second] = here ? [ls, rs] : [rs, ls];
+    const res = [...first], placed = new Set(first);
+    let prev = -1;
+    for (const id of second) {
+      if (placed.has(id)) { prev = res.indexOf(id); continue; }
+      res.splice(++prev, 0, id); placed.add(id);
+    }
+    res.forEach((id, i) => pos.set(id, i));
+  }
+  return merged.map((x) => ({ ...x, position: pos.get(x.id) ?? 0 }));
+}
+
+export function merge3(base: State, local: State, remote: State): Merge {
+  const b = toRows(base), l = toRows(local), r = toRows(remote);
+  const out: Conflict[] = [];
+  const groups = mergeOrder("group", b.groups, l.groups, r.groups,
+    mergeRows("group", b.groups, l.groups, r.groups, { title: ["title"] }, out), () => "", () => "", out);
+  const lists = mergeOrder("list", b.lists, l.lists, r.lists,
+    mergeRows("list", b.lists, l.lists, r.lists, { title: ["title"], group: ["group_id"] }, out), () => "", () => "", out);
+  const fields: Partial<Record<ConflictKind, (keyof SRow)[]>> = {
+    title: ["title"], done: ["done"], schedule: ["due_date", "start_date", "start_time", "duration_min"], place: ["list_id"],
+  };
+  const listIds = new Set(lists.map((x) => x.id));
+  const B = idMap(b.subtasks), L = idMap(l.subtasks), R = idMap(r.subtasks), LL = idMap(l.lists);
+  const content = (x: SRow) => JSON.stringify([x.title, x.done, x.due_date, x.start_date, x.start_time, x.duration_min, x.list_id]);
+  const subs: SRow[] = [];
+  for (const s of mergeRows("subtask", b.subtasks, l.subtasks, r.subtasks, fields, out)) {
+    if (listIds.has(s.list_id)) { subs.push(s); continue; }
+    // The task it belongs to was deleted on one side: fall back to the other side's task, else the deletion stands.
+    const lo = L.get(s.id), ro = R.get(s.id), bo = B.get(s.id);
+    const alt = [ro?.list_id, lo?.list_id].find((p) => p !== undefined && listIds.has(p));
+    if (alt !== undefined) { subs.push({ ...s, list_id: alt }); continue; }
+    const remoteDeleted = LL.has(s.list_id);
+    const mine = remoteDeleted ? lo : ro;
+    if (mine && (!bo || content(mine) !== content(bo)))
+      out.push({ table: "subtask", id: s.id, title: s.title, kind: remoteDeleted ? "parent-deleted-remote" : "parent-deleted-local" });
+  }
+  const titles = new Map(lists.map((x) => [x.id, x.title]));
+  const subtasks = mergeOrder("subtask", b.subtasks, l.subtasks, r.subtasks, subs, (x) => x.list_id, (p) => titles.get(p) ?? "", out);
+  return { state: fromRows({ groups, lists, subtasks }), conflicts: out };
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Deterministic: the same legacy id always maps to the same uuid, so retries never duplicate.

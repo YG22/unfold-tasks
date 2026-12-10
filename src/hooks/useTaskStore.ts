@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { loadGroups, loadTasks, saveGroups, saveTasks, type Group, type Task } from "@/lib/tasks";
-import { diff, fromRows, isEmpty, rebase, type Changes, type Rows, type State } from "@/lib/cloud";
+import { conflictText, diff, fromRows, isEmpty, merge3, type Changes, type Rows, type State } from "@/lib/cloud";
 import { applyCheck, applyEvent, storageFor, type Auth, type CheckResult } from "@/lib/auth-state";
 
 export type SyncStatus = "local" | "loading" | "synced" | "pending" | "syncing" | "offline" | "error";
@@ -56,6 +56,8 @@ export function useTaskStore() {
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<SyncStatus>("loading");
   const [error, setError] = useState("");
+  // Hebrew warnings about edits that clashed with another device; shown until dismissed, not kept after a reload.
+  const [conflicts, setConflicts] = useState<string[]>([]);
 
   // "none" while checking or unverified: neither guest storage nor an account copy is opened.
   const storage = storageFor(auth, isCloudMode);
@@ -114,19 +116,28 @@ export function useTaskStore() {
     busy.current = true;
     setStatus("syncing");
     try {
+      // Read first, then merge the last synced copy, this device and the account; nothing is sent if the read fails.
       const snap = cur.current;
-      const changes = diff(base.current, snap);
-      if (!isEmpty(changes)) await pushChanges(changes);
-      base.current = snap;
-      writeCache(uid, { base: snap, working: cur.current });
       const remote = fromRows(await fetchCloud());
-      const merged = rebase(remote, diff(snap, cur.current));
+      const first = merge3(base.current, snap, remote);
+      // Edits made on this device while the read was running are merged the same way.
+      const second = merge3(snap, cur.current, first.state);
+      const working = second.state;
+      const found = [...first.conflicts, ...second.conflicts].map(conflictText);
+      if (found.length) setConflicts((c) => [...c, ...found.filter((t) => !c.includes(t))].slice(-8));
       base.current = remote;
-      setTasks(merged.tasks); setGroups(merged.groups);
-      writeCache(uid, { base: remote, working: merged });
+      if (!isEmpty(diff(cur.current, working))) { cur.current = working; setTasks(working.tasks); setGroups(working.groups); }
+      writeCache(uid, { base: remote, working });
+      const changes = diff(remote, working);
+      if (!isEmpty(changes)) {
+        await pushChanges(changes);
+        base.current = working;
+        writeCache(uid, { base: working, working: cur.current });
+      }
+      const left = !isEmpty(diff(base.current, cur.current));
       setError("");
-      setStatus(isEmpty(diff(remote, merged)) ? "synced" : "pending");
-      if (!isEmpty(diff(remote, merged))) again.current = true;
+      setStatus(left ? "pending" : "synced");
+      if (left) again.current = true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setStatus(navigator.onLine ? "error" : "offline");
@@ -138,6 +149,7 @@ export function useTaskStore() {
 
   // Choose data source.
   useEffect(() => {
+    setConflicts([]);
     if (!authReady) return;
     setReady(false);
     if (!cloudUid) {
@@ -184,6 +196,7 @@ export function useTaskStore() {
 
   return {
     user, tasks, setTasks, groups, setGroups, ready, status, error,
+    conflicts: cloudUid ? conflicts : [], dismissConflicts: () => setConflicts([]),
     authState: auth.kind, verifying, retryAuth: verify,
     cloud: !!cloudUid,
     retry: () => cloudUid && sync(cloudUid),

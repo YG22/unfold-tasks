@@ -1,6 +1,6 @@
 // @ts-nocheck -- fixture indexing in tests
 import { describe, expect, it } from "bun:test";
-import { diff, fromRows, isEmpty, normalizeIds, rebase, toRows, verifyContains } from "./cloud";
+import { conflictText, diff, fromRows, isEmpty, merge3, normalizeIds, rebase, toRows, verifyContains } from "./cloud";
 
 const st = {
   groups: [{ id: "g1", title: "לימודים" }],
@@ -40,5 +40,240 @@ describe("cloud mapping", () => {
     expect(a).toEqual(b);
     expect(a.tasks[0].groupId).toBe(a.groups[0].id);
     expect(verifyContains(toRows(a), a)).toBeNull();
+  });
+});
+
+// ---- Three-way merge: base = last synced copy, local = this device, remote = fresh account data ----
+const sub = (id, title, extra = {}) => ({ id, title, done: false, dueDate: null, startAt: null, durationMin: null, ...extra });
+const B = {
+  groups: [{ id: "g1", title: "לימודים" }],
+  tasks: [
+    { id: "a", title: "מתמטיקה", groupId: "g1", subtasks: [sub("s1", "תרגיל"), sub("s2", "קריאה"), sub("s3", "סיכום")] },
+    { id: "b", title: "כללי", groupId: null, subtasks: [] },
+  ],
+};
+// Returns a changed deep copy of a state.
+const edit = (s, f) => { const c = JSON.parse(JSON.stringify(s)); f(c); return c; };
+const S = (s, id) => s.tasks.flatMap((t) => t.subtasks).find((x) => x.id === id);
+const kinds = (m) => m.conflicts.map((c) => `${c.table}:${c.kind}`);
+// What a sync would do: merge, send only what differs from the account, and return the account afterwards.
+const syncOnce = (base, local, remote) => { const m = merge3(base, local, remote); return { ...m, sent: diff(remote, m.state) }; };
+
+describe("independent edits", () => {
+  const renamed = edit(B, (c) => { S(c, "s1").title = "תרגיל 2"; });
+  const completed = edit(B, (c) => { S(c, "s1").done = true; });
+  it("rename here and completion elsewhere are both kept, and only the title is sent", () => {
+    const m = syncOnce(B, renamed, completed);
+    expect(S(m.state, "s1")).toMatchObject({ title: "תרגיל 2", done: true });
+    expect(m.conflicts).toEqual([]);
+    expect(m.sent.subtasks.map((x) => [x.id, x.title, x.done])).toEqual([["s1", "תרגיל 2", true]]);
+  });
+  it("the other arrival order gives the same result", () => {
+    const m = merge3(B, completed, renamed);
+    expect(S(m.state, "s1")).toMatchObject({ title: "תרגיל 2", done: true });
+    expect(m.conflicts).toEqual([]);
+  });
+  it("edits to different subtasks, tasks and groups are all kept", () => {
+    const local = edit(B, (c) => { S(c, "s2").done = true; c.tasks[1].title = "שונות"; });
+    const remote = edit(B, (c) => { S(c, "s3").title = "סיכום פרק"; c.groups[0].title = "אוניברסיטה"; c.tasks[1].groupId = "g1"; });
+    const m = merge3(B, local, remote);
+    expect(S(m.state, "s2").done).toBe(true);
+    expect(S(m.state, "s3").title).toBe("סיכום פרק");
+    expect(m.state.groups[0].title).toBe("אוניברסיטה");
+    expect(m.state.tasks[1]).toMatchObject({ title: "שונות", groupId: "g1" });
+    expect(m.conflicts).toEqual([]);
+  });
+  it("nothing changed here: the account's copy is taken as is and nothing is sent", () => {
+    const remote = edit(B, (c) => { S(c, "s1").title = "אחר"; c.tasks[0].subtasks.push(sub("s9", "חדש")); });
+    const m = syncOnce(B, B, remote);
+    expect(m.state).toEqual(remote);
+    expect(isEmpty(m.sent)).toBe(true);
+  });
+});
+
+describe("same group changed on both sides", () => {
+  it("title: this device wins and a Hebrew warning names the subtask", () => {
+    const m = merge3(B, edit(B, (c) => { S(c, "s1").title = "כאן"; }), edit(B, (c) => { S(c, "s1").title = "שם"; }));
+    expect(S(m.state, "s1").title).toBe("כאן");
+    expect(kinds(m)).toEqual(["subtask:title"]);
+    expect(conflictText(m.conflicts[0])).toBe("השם של תת־המשימה «כאן» שונה גם במכשיר אחר. נשמר השם מהמכשיר הזה.");
+  });
+  it("the same new value on both sides is not a clash", () => {
+    const same = edit(B, (c) => { S(c, "s1").done = true; });
+    expect(merge3(B, same, same).conflicts).toEqual([]);
+  });
+  it("a task title clash is reported, an untouched group choice still follows the account", () => {
+    const m = merge3(B, edit(B, (c) => { c.tasks[1].title = "כאן"; }), edit(B, (c) => { c.tasks[1].title = "שם"; c.tasks[1].groupId = "g1"; }));
+    expect(m.state.tasks[1]).toMatchObject({ title: "כאן", groupId: "g1" });
+    expect(kinds(m)).toEqual(["list:title"]);
+  });
+});
+
+describe("scheduling fields move together", () => {
+  it("a start chosen here and a due date changed elsewhere are never mixed", () => {
+    const local = edit(B, (c) => { Object.assign(S(c, "s1"), { startAt: "2027-01-13T09:00", durationMin: 60 }); });
+    const remote = edit(B, (c) => { S(c, "s1").dueDate = "2027-01-12"; });
+    const m = merge3(B, local, remote);
+    expect(S(m.state, "s1")).toMatchObject({ startAt: "2027-01-13T09:00", durationMin: 60, dueDate: null });
+    expect(kinds(m)).toEqual(["subtask:schedule"]);
+    expect(conflictText(m.conflicts[0])).toContain("התזמון של תת־המשימה «תרגיל»");
+  });
+  it("scheduling changed only elsewhere is taken whole, with this device's title", () => {
+    const local = edit(B, (c) => { S(c, "s1").title = "תרגיל 2"; });
+    const remote = edit(B, (c) => { Object.assign(S(c, "s1"), { startAt: "2027-01-13T09:00", durationMin: 30, dueDate: "2027-01-14" }); });
+    const m = merge3(B, local, remote);
+    expect(S(m.state, "s1")).toEqual(sub("s1", "תרגיל 2", { startAt: "2027-01-13T09:00", durationMin: 30, dueDate: "2027-01-14" }));
+    expect(m.conflicts).toEqual([]);
+  });
+  it("scheduling changed only here is sent whole and keeps a completion made elsewhere", () => {
+    const local = edit(B, (c) => { S(c, "s2").startAt = "2027-01-13T10:00"; });
+    const remote = edit(B, (c) => { S(c, "s2").done = true; });
+    const m = syncOnce(B, local, remote);
+    expect(S(m.state, "s2")).toMatchObject({ startAt: "2027-01-13T10:00", done: true });
+    expect(m.sent.subtasks.map((x) => [x.id, x.start_date, x.start_time, x.done])).toEqual([["s2", "2027-01-13", "10:00", true]]);
+  });
+});
+
+describe("position and parent task", () => {
+  const ids = (s, t) => s.tasks.find((x) => x.id === t).subtasks.map((x) => x.id);
+  it("deleting a sibling here does not overwrite a rename or completion made elsewhere", () => {
+    const local = edit(B, (c) => { c.tasks[0].subtasks.shift(); });
+    const remote = edit(B, (c) => { S(c, "s2").title = "קריאה 2"; S(c, "s3").done = true; });
+    const m = syncOnce(B, local, remote);
+    expect(m.state.tasks[0].subtasks.map((x) => [x.id, x.title, x.done])).toEqual([["s2", "קריאה 2", false], ["s3", "סיכום", true]]);
+    expect(m.conflicts).toEqual([]);
+    expect(m.sent.delete_subtasks).toEqual(["s1"]);
+    expect(m.sent.subtasks.every((x) => x.title !== "קריאה" && (x.id !== "s3" || x.done))).toBe(true);
+  });
+  it("a subtask added here and one added elsewhere both stay, without a clash", () => {
+    const local = edit(B, (c) => { c.tasks[0].subtasks.push(sub("n1", "חדש כאן")); });
+    const remote = edit(B, (c) => { c.tasks[0].subtasks.unshift(sub("n2", "חדש שם")); });
+    const m = merge3(B, local, remote);
+    expect(ids(m.state, "a")).toEqual(["n2", "s1", "s2", "s3", "n1"]);
+    expect(m.conflicts).toEqual([]);
+  });
+  it("a move to another task here keeps a rename made elsewhere", () => {
+    const local = edit(B, (c) => { c.tasks[1].subtasks.push(c.tasks[0].subtasks.pop()); });
+    const remote = edit(B, (c) => { S(c, "s3").title = "סיכום פרק"; });
+    const m = merge3(B, local, remote);
+    expect(ids(m.state, "a")).toEqual(["s1", "s2"]);
+    expect(m.state.tasks[1].subtasks).toEqual([sub("s3", "סיכום פרק")]);
+    expect(m.conflicts).toEqual([]);
+  });
+  it("moves to two different tasks: this device wins and it is reported", () => {
+    const withC = edit(B, (c) => { c.tasks.push({ id: "c", title: "בית", groupId: null, subtasks: [] }); });
+    const local = edit(withC, (c) => { c.tasks[1].subtasks.push(c.tasks[0].subtasks.pop()); });
+    const remote = edit(withC, (c) => { c.tasks[2].subtasks.push(c.tasks[0].subtasks.pop()); });
+    const m = merge3(withC, local, remote);
+    expect(ids(m.state, "b")).toEqual(["s3"]);
+    expect(ids(m.state, "c")).toEqual([]);
+    expect(kinds(m)).toEqual(["subtask:place"]);
+  });
+  it("two different reorders of the same task: this device wins and it is reported once", () => {
+    const local = edit(B, (c) => { c.tasks[0].subtasks.reverse(); });
+    const remote = edit(B, (c) => { const x = c.tasks[0].subtasks; x.push(x.shift()); });
+    const m = merge3(B, local, remote);
+    expect(ids(m.state, "a")).toEqual(["s3", "s2", "s1"]);
+    expect(kinds(m)).toEqual(["subtask:order"]);
+    expect(conflictText(m.conflicts[0])).toContain("סדר תתי־המשימות במשימה «מתמטיקה»");
+  });
+  it("a reorder elsewhere is followed when this device did not reorder", () => {
+    const local = edit(B, (c) => { S(c, "s1").done = true; });
+    const remote = edit(B, (c) => { c.tasks[0].subtasks.reverse(); c.tasks.reverse(); });
+    const m = merge3(B, local, remote);
+    expect(m.state.tasks.map((t) => t.id)).toEqual(["b", "a"]);
+    expect(ids(m.state, "a")).toEqual(["s3", "s2", "s1"]);
+    expect(S(m.state, "s1").done).toBe(true);
+    expect(m.conflicts).toEqual([]);
+  });
+});
+
+describe("deletion conflicts", () => {
+  it("edited here, deleted elsewhere: not recreated, and reported", () => {
+    const m = syncOnce(B, edit(B, (c) => { S(c, "s2").title = "קריאה 2"; }), edit(B, (c) => { c.tasks[0].subtasks.splice(1, 1); }));
+    expect(S(m.state, "s2")).toBeUndefined();
+    expect(m.sent.subtasks.some((x) => x.id === "s2")).toBe(false);
+    expect(kinds(m)).toEqual(["subtask:deleted-remote"]);
+    expect(conflictText(m.conflicts[0])).toContain("נמחקה במכשיר אחר");
+  });
+  it("deleted here, edited elsewhere: deleted, and reported", () => {
+    const m = syncOnce(B, edit(B, (c) => { c.tasks[0].subtasks.splice(1, 1); }), edit(B, (c) => { S(c, "s2").done = true; }));
+    expect(S(m.state, "s2")).toBeUndefined();
+    expect(m.sent.delete_subtasks).toEqual(["s2"]);
+    expect(kinds(m)).toEqual(["subtask:deleted-local"]);
+  });
+  it("deleted elsewhere and untouched here, or only shifted by a sibling: removed without a warning", () => {
+    const local = edit(B, (c) => { c.tasks[0].subtasks.shift(); });
+    const remote = edit(B, (c) => { c.tasks[0].subtasks.splice(1, 1); });
+    const m = syncOnce(B, local, remote);
+    expect(m.state.tasks[0].subtasks.map((x) => x.id)).toEqual(["s3"]);
+    expect(m.conflicts).toEqual([]);
+    expect(m.sent.delete_subtasks).toEqual(["s1"]);
+  });
+  it("deleted on both sides is not a clash", () => {
+    const gone = edit(B, (c) => { c.tasks[0].subtasks.splice(1, 1); });
+    const m = syncOnce(B, gone, gone);
+    expect(m.conflicts).toEqual([]);
+    expect(isEmpty(m.sent)).toBe(true);
+  });
+  it("a subtask added here to a task deleted elsewhere is not sent, and reported", () => {
+    const local = edit(B, (c) => { c.tasks[1].subtasks.push(sub("n1", "חדש")); });
+    const remote = edit(B, (c) => { c.tasks.pop(); });
+    const m = syncOnce(B, local, remote);
+    expect(m.state.tasks.map((t) => t.id)).toEqual(["a"]);
+    expect(isEmpty(m.sent)).toBe(true);
+    expect(kinds(m)).toEqual(["subtask:parent-deleted-remote"]);
+  });
+  it("a task deleted here that gained a subtask elsewhere is reported", () => {
+    const local = edit(B, (c) => { c.tasks.pop(); });
+    const remote = edit(B, (c) => { c.tasks[1].subtasks.push(sub("n2", "חדש שם")); });
+    const m = syncOnce(B, local, remote);
+    expect(m.sent.delete_lists).toEqual(["b"]);
+    expect(kinds(m)).toEqual(["subtask:parent-deleted-local"]);
+  });
+});
+
+describe("offline edits and repeated sync", () => {
+  it("several offline edits meet several account changes without loss", () => {
+    const local = edit(B, (c) => { S(c, "s1").done = true; S(c, "s2").title = "קריאה 2"; c.tasks[0].subtasks.push(sub("n1", "חדש")); });
+    const remote = edit(B, (c) => { S(c, "s1").title = "תרגיל 2"; S(c, "s2").dueDate = "2027-02-01"; c.tasks.push({ id: "c", title: "בית", groupId: null, subtasks: [] }); });
+    const m = merge3(B, local, remote);
+    expect(S(m.state, "s1")).toMatchObject({ title: "תרגיל 2", done: true });
+    expect(S(m.state, "s2")).toMatchObject({ title: "קריאה 2", dueDate: "2027-02-01" });
+    expect(S(m.state, "n1")).toBeDefined();
+    expect(m.state.tasks.map((t) => t.id)).toEqual(["a", "b", "c"]);
+    expect(m.conflicts).toEqual([]);
+  });
+  it("after a successful send, the next sync sends nothing and repeats no warning", () => {
+    const local = edit(B, (c) => { S(c, "s1").title = "כאן"; });
+    const remote = edit(B, (c) => { S(c, "s1").title = "שם"; });
+    const one = syncOnce(B, local, remote);
+    expect(one.conflicts.length).toBe(1);
+    const two = syncOnce(one.state, one.state, one.state);
+    expect(isEmpty(two.sent)).toBe(true);
+    expect(two.conflicts).toEqual([]);
+  });
+  it("a send whose reply was lost is not sent again and creates no warning", () => {
+    const local = edit(B, (c) => { S(c, "s1").title = "כאן"; c.tasks[0].subtasks.push(sub("n1", "חדש")); });
+    const m = syncOnce(B, local, local);
+    expect(isEmpty(m.sent)).toBe(true);
+    expect(m.conflicts).toEqual([]);
+  });
+  it("a failed send is retried from the merged copy without a second warning", () => {
+    const local = edit(B, (c) => { S(c, "s1").title = "כאן"; });
+    const remote = edit(B, (c) => { S(c, "s1").title = "שם"; S(c, "s2").done = true; });
+    const one = merge3(B, local, remote);
+    // The device now holds the merged copy with the account's copy as its base; the send failed.
+    const two = syncOnce(remote, one.state, remote);
+    expect(two.conflicts).toEqual([]);
+    expect(two.sent.subtasks.map((x) => [x.id, x.title])).toEqual([["s1", "כאן"]]);
+  });
+  it("an edit made while a sync was running keeps what that sync merged in", () => {
+    const remote = edit(B, (c) => { S(c, "s1").title = "שם"; });
+    const mergedDuringSync = merge3(B, B, remote).state;
+    const editedMeanwhile = edit(B, (c) => { S(c, "s1").done = true; });
+    const m = merge3(B, editedMeanwhile, mergedDuringSync);
+    expect(S(m.state, "s1")).toMatchObject({ title: "שם", done: true });
+    expect(m.conflicts).toEqual([]);
   });
 });
