@@ -56,3 +56,7 @@
 # Stage 9C.5 — Task 6: Explicit scheduling acceptance
 
 - [x] "שבץ משימה" on each suggested slot with a confirmation dialog; fresh re-read and re-check before one save of that subtask's startAt through the existing task update; Hebrew block reasons, duplicate-submission guard, success/failure feedback; focused tests
+
+# Stage 9C.5 — Task 7: Acceptance safety hardening
+
+- [x] A failed planner refresh blocks acceptance (cached data is never used as fresh); signed-in feedback separates "saved on this device, awaiting sync" from "synced", confirmed only by the existing task sync; focused tests

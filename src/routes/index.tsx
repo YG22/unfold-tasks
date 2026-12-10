@@ -654,7 +654,7 @@ function Index() {
           />
         )}
 
-        {view === "planner" && <PlannerView userId={store.user?.id ?? null} today={localTodayStr()} tasks={tasks} taskActions={taskActions} />}
+        {view === "planner" && <PlannerView userId={store.user?.id ?? null} today={localTodayStr()} tasks={tasks} taskActions={taskActions} taskSync={store.cloud ? store.status : null} />}
 
         {view === "lists" && (
         <>

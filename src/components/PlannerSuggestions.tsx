@@ -1,6 +1,7 @@
 // Scheduling suggestions for one unscheduled subtask, as src/lib/planner/suggestions.ts calculates them. Nothing is saved
 // unless the user presses "שבץ משימה" on one slot and confirms; the save itself is `onAccept` (src/lib/planner/accept.ts).
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { initialStage, nextStage, STAGE_TEXT, type AcceptedStage, type TaskSyncStatus } from "@/lib/planner/accept-safety";
 import { AlertTriangle, CalendarCheck, Info, Lightbulb, Moon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { AcceptOutcome } from "@/lib/planner/accept";
@@ -13,16 +14,23 @@ import { longDate } from "@/lib/planner/view";
 import type { Task } from "@/lib/tasks";
 
 /** `zones` come from acceptanceZones(); `zonesPending` hides the time-zone note while the reminder settings are still loading. */
-export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending, onAccept }: {
+export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending, onAccept, taskSync }: {
   data: PlannerData; tasks: readonly Task[]; tz: string; zones: AcceptanceZones; zonesPending: boolean;
   /** Re-checks and saves one confirmed slot; null hides the action. */
   onAccept: null | ((p: SlotProposal) => Promise<AcceptOutcome>);
+  /** The existing task sync status; null when tasks are kept only on this device. */
+  taskSync: TaskSyncStatus;
 }) {
   const [refresh, setRefresh] = useState(0);
   const [pending, setPending] = useState<{ proposal: SlotProposal; target: AcceptTarget } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ text: string; taskId: string; subtaskId: string; startAt: string; stage: AcceptedStage } | null>(null);
+  // Follows the existing task sync after a save: "synced" is shown only once that sync confirms it, never assumed.
+  const doneStartAt = done ? tasks.find((t) => t.id === done.taskId)?.subtasks?.find((s) => s.id === done.subtaskId)?.startAt : undefined;
+  useEffect(() => {
+    setDone((d) => { if (!d) return d; const stage = nextStage(d.stage, taskSync, doneStartAt, d.startAt); return stage === d.stage ? d : { ...d, stage }; });
+  }, [taskSync, doneStartAt, done?.startAt]);
   const closeDialog = () => { if (saving) return; setPending(null); setError(null); setRefresh((n) => n + 1); };
   const confirm = async () => {
     if (!pending || !onAccept || saving) return;
@@ -32,7 +40,7 @@ export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending, onAcc
     setSaving(false);
     if (r?.ok) {
       const t = pending.target;
-      setDone(`המשימה "${t.title}" שובצה ל${longDate(t.date)} בשעה ${t.time}.`);
+      setDone({ text: `המשימה "${t.title}" שובצה ל${longDate(t.date)} בשעה ${t.time}.`, taskId: r.taskId, subtaskId: r.subtaskId, startAt: r.startAt, stage: initialStage(taskSync) });
       setPending(null); setError(null); setRefresh((n) => n + 1);
     } else setError(r ? r.message : "השמירה נכשלה.");
   };
@@ -62,8 +70,9 @@ export function PlannerSuggestions({ data, tasks, tz, zones, zonesPending, onAcc
         <Info aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />ההצעות אינן שמורות עבור המשימה. דבר לא נשמר עד שבוחרים "שבץ משימה" ומאשרים.
       </p>
       {done && (
-        <p role="status" data-accepted="true" className="mb-3 flex items-start gap-2 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm text-foreground">
-          <CalendarCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{done}
+        <p role="status" data-accepted="true" data-stage={done.stage} className="mb-3 flex items-start gap-2 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm text-foreground">
+          <CalendarCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+          <span>{done.text}{STAGE_TEXT[done.stage] && <> <span className="font-medium">{STAGE_TEXT[done.stage]}</span></>}</span>
         </p>
       )}
       {choices.length === 0 ? (

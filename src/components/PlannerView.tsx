@@ -6,6 +6,7 @@ import { acceptanceZones } from "@/lib/planner/reminder-zone";
 import { fetchReminderSettings, useReminderSettings } from "./useReminderZone";
 import { createAcceptor, type AcceptOutcome } from "@/lib/planner/accept";
 import type { SlotProposal } from "@/lib/planner/acceptance";
+import type { TaskSyncStatus } from "@/lib/planner/accept-safety";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarDays, Check, ChevronLeft, ChevronRight, CloudOff, Loader2, Moon, Plus, Square, SquareCheck } from "lucide-react";
 import { calendarWeek, hebrewWeekday, layoutDays, shortDate, type CalendarBlock } from "@/lib/planner/view";
@@ -28,7 +29,8 @@ const SAVE_LABEL: Record<string, string> = { saved: "נשמר", pending: "ממת
 /** The page's own task list access: the current list, a fresh server copy when tasks sync to the account, and its existing update function. */
 export type TaskActions = { current(): readonly Task[]; remote: null | (() => Promise<readonly Task[]>); update(fn: (prev: Task[]) => Task[]): readonly Task[] };
 
-export function PlannerView({ userId, today, tasks, taskActions }: { userId: string | null; today: string; tasks: readonly Task[]; taskActions?: TaskActions }) {
+/** `taskSync` is the page's existing task sync status, or null when tasks are kept only on this device. */
+export function PlannerView({ userId, today, tasks, taskActions, taskSync = null }: { userId: string | null; today: string; tasks: readonly Task[]; taskActions?: TaskActions; taskSync?: TaskSyncStatus }) {
   const p = usePlanner(userId);
   const state = p.status === "ready" && p.data ? { status: "ready" as const, data: p.data } : p.status === "error" ? { status: "error" as const, message: p.errorMessage } : { status: "loading" as const };
   const retry = p.retry;
@@ -152,7 +154,7 @@ export function PlannerView({ userId, today, tasks, taskActions }: { userId: str
               </div>
             </div>
           </div>
-          <PlannerSuggestions key={`s-${userId ?? "guest"}`} data={state.data} tasks={tasks} tz={tz} zones={zones} zonesPending={reminderSettings.status === "loading"} onAccept={accept} />
+          <PlannerSuggestions key={`s-${userId ?? "guest"}`} data={state.data} tasks={tasks} tz={tz} zones={zones} zonesPending={reminderSettings.status === "loading"} onAccept={accept} taskSync={taskSync} />
           <PlannerAvailability key={userId ?? "guest"} rules={state.data.availability} writer={p.writer} />
         </>
       )}

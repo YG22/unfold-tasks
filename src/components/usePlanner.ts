@@ -6,6 +6,7 @@ import { GuestPlannerStore, GUEST_KEY } from "@/lib/planner/guest";
 import { browserEnv, PlannerSync, type Conflict } from "@/lib/planner/sync";
 import type { PlannerData } from "@/lib/planner/data";
 import type { PlannerWriter } from "@/lib/planner/editor";
+import { freshCloudData, trackReads, type ReadTracker } from "@/lib/planner/accept-safety";
 
 export type PlannerState = {
   status: "loading" | "ready" | "error"; data: PlannerData | null; writer: PlannerWriter | null;
@@ -13,11 +14,11 @@ export type PlannerState = {
   save: "saved" | "pending" | "syncing" | "offline" | "conflict" | "error" | "local";
   readOnlyReason: string | null; conflicts: Conflict[]; rejected: number; errorMessage: string;
   resolve(key: string, choice: "mine" | "server"): void; retry(): void;
-  /** Reads the planner data again (device storage when signed out, the account when signed in); null when it cannot be read reliably now. Writes nothing. */
+  /** Reads the planner data again (device storage when signed out, the account when signed in); null when that read failed, so a cached copy is never returned as fresh. Writes nothing. */
   refresh(): Promise<PlannerData | null>;
 };
 
-type Src = { kind: "guest"; s: GuestPlannerStore } | { kind: "cloud"; s: PlannerSync } | { kind: "error" };
+type Src = { kind: "guest"; s: GuestPlannerStore } | { kind: "cloud"; s: PlannerSync; reads: ReadTracker } | { kind: "error" };
 
 export function usePlanner(userId: string | null): PlannerState {
   const [nonce, setNonce] = useState(0);
@@ -29,8 +30,10 @@ export function usePlanner(userId: string | null): PlannerState {
       window.addEventListener("storage", onStorage);
       return () => window.removeEventListener("storage", onStorage);
     }
-    const s = new PlannerSync(userId, window.localStorage, supabaseTransport(supabase as never, userId), browserEnv());
-    setSrc({ kind: "cloud", s }); s.start();
+    // The same transport, only observed: lets refresh() below tell a real server read from a failed one.
+    const { transport, reads } = trackReads(supabaseTransport(supabase as never, userId));
+    const s = new PlannerSync(userId, window.localStorage, transport, browserEnv());
+    setSrc({ kind: "cloud", s, reads }); s.start();
     return () => s.dispose();
   }, [userId, nonce]);
 
@@ -58,11 +61,7 @@ export function usePlanner(userId: string | null): PlannerState {
     readOnlyReason: s.recoveryRequired() ? "שינויים שמורים במכשיר לא ניתנים לקריאה. הם נשמרו בצד, והעריכה מושבתת עד שתוחלט מה לעשות בהם." : null,
     conflicts: s.getConflicts(), rejected: s.getRejected().length, errorMessage: s.error(),
     resolve: (k, c) => s.resolveConflict(k, c),
-    refresh: async () => {
-      if (s.recoveryRequired() || !navigator.onLine) return null;
-      await s.refresh();
-      return s.recoveryRequired() || s.status() === "loading" || s.status() === "offline" ? null : s.get();
-    },
+    refresh: () => freshCloudData(s, src.reads, navigator.onLine),
   };
 }
 
